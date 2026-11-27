@@ -1,0 +1,17 @@
+# Raw report dumps & processing environments
+vapt-playbook/
+corpus/
+classified/
+extracts/
+scratch/
+
+# Python & System
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.env
+*.log
+.system_generated/
+.DS_Store
+Thumbs.db
