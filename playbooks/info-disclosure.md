@@ -1,18 +1,30 @@
 # Information disclosure (info-disclosure) — testing playbook
 
-> Built for authorized testing only, from publicly disclosed HackerOne reports. Every claim traces to a report ID; open it for the full original write-up. Sources: classified/info-disclosure/ (669 reports; 300 largest read, 200 on-topic).
+> Built for authorized testing only, from publicly disclosed HackerOne reports. Every claim traces to a report ID; open it for the full original write-up.
+>
+> **Corpus stats:** 669 reports in `classified/info-disclosure/` · 300 largest read · 200 on-topic (66.7%) · Top variants: `unauthenticated sensitive document exposure` (3), `unhandled exception stack trace disclosure` (2), `public cloud storage bucket exposure` (2), `unauthenticated REST endpoint metadata disclosure` (2), `uninitialized buffer memory allocation leak` (2) · Top surfaces: APIs/GraphQL & state workflows (48), config/VCS/debug & error endpoints (42), public repos/CI logs/bundles (31), exposed documents/exports/media (20), side channels/browser/cache leaks (20).
 
 ## 1. What this test is trying to learn
 
-Whether any application endpoint, API or GraphQL field, static or hidden server file, debug or diagnostic view, source repository or CI/CD log, cloud storage bucket, browser/redirect/timing side channel, or native memory buffer unintentionally reveals sensitive data — credentials, API keys, session or 2FA secrets, PII, internal infrastructure details, unpublished content, or adjacent process memory — to an unauthenticated caller or unauthorized/lower-privileged user. The end state you are ruling in or out: exposure of data outside its intended authorization, confidentiality, or environment boundary.
+This test checks whether any endpoint, API or GraphQL field, static or debug file, repository or CI/CD log, cloud bucket, side channel, or native memory buffer leaks sensitive data to an unauthorized caller. Target data includes credentials, API keys, session or 2FA secrets, PII, internal infrastructure details, unpublished content, and adjacent process memory. The end state you are ruling in or out is data exposure outside its intended authorization, confidentiality, or environment boundary.
 
 ## 2. When to run it
 
-Run across every engagement from initial reconnaissance through deep functional testing. Prioritise targets that expose: REST, AJAX, or GraphQL APIs returning user, CRM, or workspace objects (`902733`, `985124`, `1023572`); public code repositories, packaged desktop/mobile releases, or public CI/CD logs (`397527`, `1785145`, `2915647`); cloud storage buckets or shared folders for uploads, exports, and logs (`905641`, `129381`, `2926447`); legacy hosts, debug/error-tracking endpoints, or hidden dot-files (`1365738`, `1720278`, `273726`, `1629822`); document/PDF exports and search-indexed asset paths (`806213`, `669365`, `2122644`); or C/C++ network/protocol and image-processing parsers (`724253`, `1555440`, `2107680`). Do not spend manual depth hunting generic version banners alone; focus on exposures that reveal actionable secrets, PII, internal state, or exploitable memory.
+Run this test across every engagement, from initial reconnaissance through deep functional testing. Prioritise targets that expose:
+- REST, AJAX, or GraphQL APIs returning user, CRM, or workspace objects (`902733`, `985124`, `1023572`).
+- Public code repositories, packaged desktop/mobile releases, or public CI/CD logs (`397527`, `1785145`, `2915647`).
+- Cloud storage buckets or shared folders for uploads, exports, and logs (`905641`, `129381`, `2926447`).
+- Legacy hosts, debug/error-tracking endpoints, or hidden dot-files (`1365738`, `1720278`, `273726`, `1629822`).
+- Document/PDF exports, search-indexed asset paths, or C/C++ network and image parsers (`806213`, `669365`, `2122644`, `724253`, `1555440`, `2107680`).
+
+Do not spend manual depth hunting generic version banners alone; focus on exposures revealing actionable secrets, PII, internal state, or memory. Pair this chapter with [access-control.md](access-control.md), [idor.md](idor.md), and [graphQL.md](graphQL.md) when testing authorization boundaries and API schemas.
 
 ## 3. What you need already
 
-An intercepting HTTP proxy (such as Burp Suite) to inspect JSON/GraphQL responses, redirect bodies, HTTP headers, and client-side JavaScript bundles; at least two test accounts across distinct roles or privacy states (plus a second isolated cloud account when testing storage ACLs, as in `129381` and `189023`); search-engine and public-repository dorking checklists restricted strictly to in-scope domains and organizations; cloud storage CLI tooling for verifying bucket listing/read permissions; and, where source code or native parsers are in scope, local build environments with Address Sanitizer or static secret scanners (`724253`, `1302395`, `837733`).
+- An intercepting HTTP proxy (such as Burp Suite) to inspect JSON/GraphQL responses, redirect bodies, HTTP headers, and client-side JS bundles.
+- At least two test accounts across distinct roles or privacy states, plus a second isolated cloud account for storage ACL checks (`129381`, `189023`).
+- Search-engine and public-repository dorking checklists restricted strictly to in-scope domains and organizations, plus cloud storage CLI tooling.
+- Local build environments with Address Sanitizer or static secret scanners when source code or native parsers are in scope (`724253`, `1302395`, `837733`).
 
 ## 4. Where to look — surfaces ranked by how often the corpus supports them
 
@@ -28,21 +40,29 @@ Note: In `info-disclosure_summary.md`, `unauthenticated sensitive document expos
 | 6 | Uninitialized memory buffers & parser buffer over-reads (17 reports) | C/C++ protocol, packet, HTTP header, and image conversion parsers plus runtime buffer allocators for out-of-bounds reads, uninitialized stack/heap reuse across requests, post-resize cursor clamping errors, and retained plaintext secrets | 321670, 321687, 724253, 2509402, 1555440, 174632, 2107680, 315906, 291489, 824163, 1704017, 330351, 1176461, 761480 |
 | 7 | Cloud storage buckets, shared folders, & object ACL misconfigurations (17 reports) | Storage bucket URLs extracted from client JS or upload flows; test unauthenticated listing/reads, cross-account authenticated-user ACLs (`any authenticated user`), exposed `.git`/log objects, and newline path manipulation on storage proxies | 209223, 1654145, 998981, 1062803, 905641, 166861, 129381, 189023, 2926447, 460928, 2383486, 778931, 864712 |
 
+### How hunters actually found these
+
+- **Intercepting normal app flows and toggling privacy settings:** Hunters proxied everyday requests—star-toggles, waitlist lookups, image uploads, and support flows—and compared unauthenticated or cross-account responses against UI visibility settings (`605608`, `1264725`, `905641`, `1720278`, `902733`, `509924`).
+- **Reconnaissance on public repos, CI logs, and legacy hosts:** Hunters searched developer profiles, recently indexed automation scripts, public CI task logs, and legacy subdomains for hardcoded tokens, config files, and `.git` metadata (`397527`, `2915647`, `612231`, `1365738`, `273726`, `309714`).
+- **Probing default paths, filter bypasses, and regressions:** Hunters checked default debug logs, dependency manifests, and open search indices, bypassed static file filters, and re-tested previously patched OAuth callbacks for regressions (`1211061`, `1629822`, `2231261`, `1767439`, `486933`, `129712`).
+- **Fuzzing native parsers with ASAN and auditing length checks:** Hunters compiled packet analyzers with Address Sanitizer, fuzzed protocol options, uploaded SVG avatars to inspect preview memory, and audited parser length and return-count checks (`724253`, `2509402`, `291489`, `2107680`, `1555440`).
+- **Measuring redirect, error, and resource-timing side channels:** Hunters compared redirect query parameters, auth-dependent HTTP status codes, and browser resource-timing APIs across valid versus invalid targets (`491473`, `350432`, `605608`).
+
 ## 5. Procedure
 
-**Step 1 — map passive exposures: search engines, archives, public repos, and CI logs.** Query search engines for in-scope domain filetypes (especially PDFs and internal directories, as in `669365`, `806213`, `877598`) and inspect web archives for unlisted links (`1070081`). Pivot from target hostnames and TLS certificate domains (`799898`) to public code repositories, commit history (`1302395`), packaged desktop/mobile releases (`397527`, `753868`), and public CI/CD build logs or injected environment views (`2915647`, `388740`). Run automated secret scanning across public repos (`837733`) and inspect client-side JavaScript bundles for hardcoded keys or internal hostnames (`1051029`, `983331`, `283361`). Stop once every public index, repo history, release archive, and CI view tied to in-scope assets has been checked.
+**Step 1 — map passive exposures across search engines, archives, repos, and CI logs.** Query search engines for in-scope filetypes like PDFs and internal directories (`669365`, `806213`, `877598`), and check web archives for unlisted links (`1070081`). Pivot from target hostnames and TLS certificate domains (`799898`) to public repos, commit history (`1302395`), packaged releases (`397527`, `753868`), and public CI/CD logs (`2915647`, `388740`). Run secret scanners across public repos (`837733`) and inspect client JS bundles (`1051029`, `983331`, `283361`) to surface hardcoded keys or internal hostnames. Stop once every public index, repo history, release archive, and CI view tied to in-scope assets is checked.
 
-**Step 2 — probe web roots for hidden configs, VCS metadata, debug panels, and legacy hosts.** Check in-scope and legacy hosts (`1365738`) for exposed version-control directories (`.git` / VCS metadata in `1629822`, `765825`, `309714`), dependency manifests (`1211061`), server configuration and directory metadata files (`273726`, `761617`, `142549`, `1704035`), debug logs or database dumps (`1767439`, `2370578`), unauthenticated search clusters (`2231261`), and server status, trace, or environment-variable endpoints (`1720278`, `2375659`, `519418`, `1049402`). Test static servers for hidden/unlisted file rule bypasses (`486933`, `490379`, `453820`) and try switching HTTP methods on error-tracking endpoints (`697512`) or sending malformed content-types to trigger unhandled exception stack traces (`129712`, `219601`). Stop when all web roots, legacy subdomains, and diagnostic paths have an exposure verdict.
+**Step 2 — probe web roots for hidden configs, VCS metadata, debug panels, and legacy hosts.** Check in-scope and legacy hosts (`1365738`) for `.git`/VCS metadata (`1629822`, `765825`, `309714`), dependency manifests (`1211061`), config files (`273726`, `761617`, `142549`, `1704035`), debug logs or database dumps (`1767439`, `2370578`), and unauthenticated search clusters (`2231261`). Probe server status, trace, and environment-variable endpoints (`1720278`, `2375659`, `519418`, `1049402`). Test static servers for filter bypasses (`486933`, `490379`, `453820`), switch HTTP methods on error-tracking endpoints (`697512`), and send malformed content-types to trigger stack traces (`129712`, `219601`) to confirm whether internal paths or secrets leak. Stop when all web roots, legacy subdomains, and diagnostic paths have an exposure verdict.
 
-**Step 3 — enumerate cloud storage buckets, folders, and object ACLs.** Extract bucket and cloud folder URLs from client-side JS, upload responses, or public pages (`998981`, `905641`, `2926447`). Test each bucket first unauthenticated (`166861`, `1654145`, `1062803`) and then from an unrelated authenticated cloud account (`129381`, `189023`) for listing, reading, or copying objects without altering or deleting data. Even when bucket root listing is blocked, probe for exposed `.git` metadata (`2383486`), log files (`778931`), or proxy path-manipulation bugs such as encoded newlines (`460928`). Stop once every discovered cloud storage endpoint has both unauthenticated and cross-account ACL verdicts.
+**Step 3 — enumerate cloud storage buckets, folders, and object ACLs.** Extract bucket and cloud folder URLs from client-side JS, upload responses, or public pages (`998981`, `905641`, `2926447`). Test each bucket unauthenticated (`166861`, `1654145`, `1062803`) and from an unrelated authenticated cloud account (`129381`, `189023`) to verify whether listing or reading objects succeeds without altering data. Probe even non-listable buckets for exposed `.git` metadata (`2383486`), log files (`778931`), or encoded-newline path manipulation (`460928`). Stop once every discovered cloud storage endpoint has both unauthenticated and cross-account ACL verdicts.
 
-**Step 4 — inspect API, AJAX, and GraphQL responses for excessive data and missing auth.** Proxy all authenticated and unauthenticated flows and compare what the UI displays against full JSON/GraphQL payloads (`902733`, `165131`, `1627962`). Strip authentication headers from REST, CRM, sales-channel, and metadata endpoints (`2126039`, `2122964`, `1023572`, `1584718`, `152499`), and check whether permissive CORS policies expose user APIs cross-origin (`1113759`, `2450685`). In GraphQL explorers, query fields hidden on public profiles such as user emails or internal team activity (`985124`, `724944`, `1264725`). Audit sensitive account flows — support/renew, invitations, password cancel, and checkout — for leaked 2FA secrets (`1276373`), PII (`787955`, `1398905`), or serialized model attributes like runner tokens returned by comment/command handlers (`509924`). Stop when every API endpoint and GraphQL type has been checked for unauthenticated access and field over-exposure.
+**Step 4 — inspect API, AJAX, and GraphQL responses for excessive data and missing auth.** Proxy authenticated and unauthenticated flows, comparing UI output against full JSON/GraphQL payloads (`902733`, `165131`, `1627962`) to spot over-exposed fields. Strip auth headers from REST, CRM, sales-channel, and metadata endpoints (`2126039`, `2122964`, `1023572`, `1584718`, `152499`), and check CORS policies for cross-origin reads (`1113759`, `2450685`). Query hidden GraphQL profile fields like emails or internal team activity (`985124`, `724944`, `1264725`). Audit support/renew, invite, password cancel, and checkout flows for leaked 2FA secrets (`1276373`), PII (`787955`, `1398905`), or serialized runner tokens (`509924`). Stop when every API endpoint and GraphQL type is checked for unauthenticated access and field over-exposure.
 
-**Step 5 — test privacy toggles, state transitions, notifications, and exports.** Using two test accounts, toggle privacy and visibility controls (such as hiding feedback in `1264725`, federated group restrictions in `895730`, or password-protecting shares in `428660`), transition resources between private and public states (`210190`, `486837`), and enable content-suppression settings on notifications before triggering collaborator or external-contributor invites (`669438`, `645264`). Inspect PDF/document exports with redaction enabled (`2122644`), uploaded redacted documents (`874017`), and public video attachments (`1826141`, `2097377`) for unmasked actors or background data. Also check unscheduled workflow templates (`1773895`) and format-string object traversal in run identifiers (`1707287`). Stop once privacy, state-transition, and redaction controls hold across all export and notification paths.
+**Step 5 — test privacy toggles, state transitions, notifications, and exports.** Toggle privacy controls across two test accounts—such as hiding feedback (`1264725`), federated group isolation (`895730`), or share passwords (`428660`)—and transition resources from private to public (`210190`, `486837`). Enable content-suppression settings before triggering collaborator or external-contributor invites (`669438`, `645264`) to confirm confidential titles do not leak. Inspect redacted PDF exports (`2122644`), uploaded redacted documents (`874017`), public video attachments (`1826141`, `2097377`), unscheduled workflow templates (`1773895`), and run-identifier format strings (`1707287`). Stop once privacy, state-transition, and redaction controls hold across all export and notification paths.
 
-**Step 6 — check browser caching, referrers, redirects, and timing/error side channels.** Sign in to sensitive settings pages (such as API keys), sign out, and press the browser Back button to test for missing `no-store`/`no-cache` headers (`231805`, `2946927`). Inspect outbound links, deeplinks, and media-URL parameters for third-party referrer, analytics, or tracking-host leaks (`269479`, `280770`, `532225`, `1801427`, `1337624`), and check load-balancer cookies or disabled protocols for cleartext transmission (`1211094`, `2384833`). Compare error responses, HTTP headers, content negotiation, and latencies for valid vs. invalid targets to spot existence oracles and user enumeration (`605608`, `476439`, `475167`), and test cross-origin endpoints for cache/resource timing or search-redirect state leaks (`491473`, `350432`, `350739`). Stop when transport, cache, redirect, and side-channel boundaries are verified.
+**Step 6 — check browser caching, referrers, redirects, and timing/error side channels.** Sign in to sensitive settings pages, sign out, and press the Back button to detect missing `no-store`/`no-cache` headers (`231805`, `2946927`). Inspect outbound links, deeplinks, and media-URL parameters for referrer, analytics, or tracking-host leaks (`269479`, `280770`, `532225`, `1801427`, `1337624`), and check cookies or disabled protocols for cleartext transport (`1211094`, `2384833`). Compare error responses, headers, content negotiation, and latencies for valid vs. invalid targets (`605608`, `476439`, `475167`), and test cross-origin cache/timing or search-redirect oracles (`491473`, `350432`, `350739`) to confirm whether state leaks cross-origin. Stop when transport, cache, redirect, and side-channel boundaries are verified.
 
-**Step 7 — audit native/binary parsers and image processors for uninitialized memory leaks (when in scope).** Where source code, C/C++ network services, or image/document converters are in scope, review buffer allocation, resize clamping (`174632`), parser return-count checks (`1555440`), and length-field validation (`291489`, `2509402`). Compile parsers with Address Sanitizer and fuzz protocol packets (`724253`), test SVG/image conversion outputs for leaked process memory (`2107680`, `315906`), test oversized headers (`2509402`) or legacy numeric buffer allocations (`321670`, `321687`), and check cross-request buffer reuse (`824163`, `1704017`). Stop once parser bounds, buffer zeroing, and memory isolation are verified.
+**Step 7 — audit native/binary parsers and image processors for uninitialized memory leaks.** Review buffer allocation, resize clamping (`174632`), parser return-count checks (`1555440`), and length-field validation (`291489`, `2509402`) whenever source code, C/C++ services, or image/document converters are in scope. Compile parsers with Address Sanitizer and fuzz protocol packets (`724253`), inspect SVG/image conversion outputs (`2107680`, `315906`), test oversized headers (`2509402`) or legacy numeric allocations (`321670`, `321687`), and check cross-request buffer reuse (`824163`, `1704017`) to confirm whether process memory leaks. Stop once parser bounds, buffer zeroing, and memory isolation are verified.
 
 ## 6. How to prove it
 
@@ -62,63 +82,48 @@ Collect minimal, strictly non-destructive proof without downloading bulk PII, sc
 
 ## 8. What the read reports teach, in one line each
 
-- 605608 — comparing error responses on a UI star-toggle endpoint against valid vs. invalid paths creates an existence oracle for private projects.
-- 1264725 — GraphQL profile resolvers can still return restricted feedback entries even after a user disables public visibility in settings.
-- 905641 — extracting a storage bucket name from an image upload URL and checking CLI access reveals public bucket listing and cross-user files.
-- 397527 — packaged desktop application releases hosted in public developer repositories can embed active internal workspace tokens.
-- 2915647 — publicly readable CI task logs printing unredacted hosting tokens grant full deployment and environment control.
-- 724253 — compiling a packet analyzer with Address Sanitizer and fuzzing protocol options uncovers heap buffer over-reads.
-- 2509402 — sending an oversized `Host` header to a fixed-buffer redirect handler appends trailing server memory to the HTTP response.
-- 1720278 — intercepting normal app traffic catches POST endpoints that return full server runtime environment variables and cloud credentials.
-- 1365738 — legacy hosts still wired to production databases can serialize user PII and password hashes into embedded JS prior to redirect.
-- 2231261 — publicly reachable search clusters without authentication let callers enumerate indices and dump full documents to JSON.
-- 509924 — issue comment command handlers referencing cross-org projects can serialize sensitive model attributes like CI runner tokens in JSON.
-- 902733 — inspecting client JS reveals waitlist lookup endpoints that return full user PII alongside queue position.
-- 491473 — observable redirect query-parameter differences on search queries create a cross-site boolean oracle for protected content.
-- 129712 — re-testing previously patched OAuth callbacks catches regressions that expose unhandled server stack traces and internal paths.
-- 1555440 — incomplete return-count validation in a C suboption parser transmits uninitialized stack buffer gaps over the network.
-- 669365 — domain filetype dorking uncovers proprietary security audit PDFs left in unauthenticated public asset directories.
-- 1785145 — hardcoded Basic authentication tokens committed to public source constants bypass OAuth redirects on internal issue trackers.
-- 1023572 — replaying a baseline CRM component API request against a target host tests whether guest permissions expose default event records.
-- 724944 — JSON and GraphQL report metadata fields can leak internal-only team activity IDs and timestamps to external participants.
-- 799898 — pivoting from a private instance's TLS certificate hostname to public code repositories can uncover committed admin credentials.
-- 210190 — transitioning a private program to public can leave previously private hacker updates exposed if state-transition logic only clears policy history.
-- 348443 — JavaScript embed endpoints for sequential snippet IDs may skip the visibility checks enforced on standard HTML views.
-- 1276373 — replaying account support API requests in a proxy can expose the user's TOTP secret key in JSON, defeating 2FA.
-- 1826141 — reviewing video PoCs attached to disclosed reports can reveal unrelated confidential reports in unredacted screen frames.
-- 350739 — response-size differences across authorization boundaries become readable cross-origin via browser cache-timing measurements.
-- 489284 — cross-checking directory API emails against a shared calendar service exposes public employee calendars with internal meeting links.
-- 2926447 — following cloud folder links embedded on public pages can lead directly into unauthenticated internal directories full of PII PDFs.
-- 166861 — querying identified cloud storage buckets via HTTP or CLI without credentials confirms whether anonymous listing and downloads are open.
-- 460928 — appending an encoded newline and slash to a storage-backed migration endpoint triggers an XML key listing of the bucket.
-- 174632 — shrinking a memory-mapped file without clamping the read cursor causes integer underflow and adjacent memory disclosure on read.
-- 262620 — public organization repo initializers can still retain hardcoded production session-signing secrets suitable for forging cookies.
-- 2122644 — PDF export redaction that only masks commenters misses team member usernames recorded solely in disclosure-approval events.
-- 1302395 — scanning git commit history uncovers reversibly encoded API keys in old CI configs that remain active when never rotated.
-- 1113759 — combining an unauthenticated CMS user-listing API with permissive CORS lets third-party pages read user records cross-origin.
-- 1773895 — tasks left unscheduled due to upstream failures can bypass template secret masking when inspected in the scheduler UI graph view.
-- 1801427 — swapping an external GIF media URL in messaging JSON payloads for a controlled callback URL tracks when recipients open messages.
-- 985124 — querying user nodes in GraphQL and comparing against public profiles exposes email fields hidden in the UI.
-- 895730 — federated contact menus can bypass local group-isolation settings when rendering contacts synced from remote servers.
-- 1707287 — embedding user-controlled run identifiers into URL templates prior to Python-style string formatting traverses and leaks config secrets.
-- 388740 — public CI build job pages can expose an injected environment-variables tab containing live repository push tokens.
-- 476439 — oversized password authentication attempts against outdated SSH services leak valid usernames through response latency differences.
-- 142549 — exposed hidden directory metadata files on web servers act as manifests to enumerate internal scripts, packages, and certificates.
-- 837733 — running automated secret scanners against public repositories quickly surfaces multiple committed third-party API and OAuth keys.
-- 716292 — hardcoded identity-provider API keys in public repositories enable full system/user enumeration and SSO configuration access.
-- 1584718 — external sales-channel product endpoints can leak store owner email and channel metadata even when storefront passwords are active.
-- 129381 — testing cloud storage buckets with an unrelated authenticated cloud account catches ACLs misconfigured for `any authenticated user`.
-- 787955 — manipulating filters and user IDs in project invitation lookup/invite requests enumerates internal member emails and profiles.
-- 428660 — silent password-policy rejections in a gallery sharing UI can create share links without password protection despite user intent.
-- 697512 — switching an error-tracking store endpoint from GET to POST with an empty body renders internal server diagnostics without auth.
-- 761617 — default server configuration metadata paths left readable at site root disclose software versions and internal script paths in comments.
-- 2383486 — object storage buckets that block root listing can still leave `.git` metadata files publicly readable for full repo dumping.
-- 231805 — omitting `no-store`/`no-cache` headers on authenticated API settings pages lets shared-device attackers view API keys via the Back button.
-- 1337624 — testing external link navigation inside a privacy-mode browser verifies whether cross-origin `Referer` headers are properly stripped.
-- 669438 — collaborator invitation emails can bypass program-level content-suppression preferences and leak confidential report titles.
-- 645264 — adding an external contributor can trigger a separate invitation mailer path that ignores content-suppression notification settings.
-- 189023 — generating credentials on an unrelated cloud account lets testers verify overly broad authenticated-user bucket read/list ACLs safely.
-- 1627962 — switching between published profile versions in a proxy exposes secondary version-metadata endpoints leaking author emails without auth.
+| Report ID | Severity | Variant | One-line lesson |
+|---|---|---|---|
+| 388740 | critical | CI build environment variable exposure | Publicly accessible CI build environment variable pages did not restrict access or mask sensitive tokens. |
+| 2915647 | critical | authentication token in CI logs | Build pipeline logs print sensitive authentication tokens in plaintext on a publicly readable endpoint without redaction or access control. |
+| 509924 | critical | comment command model serialization leak | Missing authorization checks and attribute filtering when serializing referenced project models in command handler responses. |
+| 1707287 | critical | format string object attribute disclosure | User-controlled workflow run identifiers were concatenated into a format string before evaluation without escaping or sanitization. |
+| 1785145 | critical | hardcoded API token in repository | Committing a live Basic authentication API token into a publicly accessible source code repository. |
+| 397527 | critical | hardcoded secrets in packaged release | Internal workspace authentication tokens were embedded in source files published in a public repository release. |
+| 724253 | critical | packet parser buffer over-read | Missing bounds validation when parsing protocol options allows reading past the allocated packet buffer. |
+| 2926447 | critical | public cloud folder PII exposure | Sensitive personnel order documents were stored in a publicly shared cloud folder and linked from an unauthenticated page. |
+| 716292 | critical | public repository API key leak | A privileged API key was committed into a publicly accessible source repository. |
+| 1337624 | high | cross-origin referrer leak in privacy mode | The browser's privacy mode fails to strip the referrer header during cross-origin navigation. |
+| 491473 | high | cross-site search redirect state leak | The search endpoint leaks result-existence state via observable URL redirect differences without cross-site isolation protections. |
+| 697512 | high | error tracking endpoint method switching | The error-tracking API endpoint exposed verbose internal UI and diagnostic details in response to unauthenticated POST requests. |
+| 1720278 | high | exposed environment variable API endpoint | An API endpoint returns full runtime environment variables and cloud service credentials to client requests without authorization or filtering. |
+| 787955 | high | member invite endpoint PII leak | The invitation lookup and submission endpoints lacked authorization checks and data minimization controls on user queries. |
+| 799898 | high | public repository hardcoded credential leak | Administrative credentials were committed in plaintext to a publicly accessible source repository. |
+| 1555440 | high | uninitialized stack buffer network leak | Improper validation of parser return count allowing uninitialized stack buffer contents to be transmitted. |
+| 1276373 | medium | API response leaking 2FA secret | The support endpoint unnecessarily returns the user's TOTP secret key in the API response payload. |
+| 985124 | medium | GraphQL user email field exposure | Missing field-level authorization and privacy visibility checks on the GraphQL user email field. |
+| 1302395 | medium | encoded API key in commit history | An active third-party API credential was stored with reversible encoding in a public CI configuration file and never rotated after removal. |
+| 902733 | medium | excessive API response PII exposure | The waitlist lookup endpoint lacks authorization controls and returns full user PII instead of restricting the response to the queue position. |
+| 1801427 | medium | external media URL tracking leak | The message-creation API accepts arbitrary external media URLs without restricting them to allowlisted hosts or proxying client fetches. |
+| 262620 | medium | hardcoded session secret in public repository | Production session-signing secret material was committed directly into a public source code repository instead of being injected via environment configuration. |
+| 1365738 | medium | legacy server embedded state leakage | Legacy server remained connected to production databases without access controls and serialized sensitive user fields into response bodies prior to redirect. |
+| 460928 | medium | line feed path injection listing | The web endpoint failed to reject encoded newline characters in request paths before forwarding to an overly permissive storage bucket. |
+| 189023 | medium | permissive cloud bucket ACL | The cloud storage bucket ACL allowed read and list permissions for any authenticated cloud user. |
+| 210190 | medium | private-to-public state transition data leak | Program state transition logic clears policy change history but fails to remove or hide previously private hacker updates. |
+| 761617 | medium | public server configuration metadata file | A default server configuration metadata file was left publicly readable on the production web server. |
+| 905641 | medium | publicly listable cloud storage bucket | Overly permissive cloud storage bucket policy allowing unauthenticated listing and public read access. |
+| 1627962 | medium | unauthenticated profile version API leak | The profile version metadata API endpoint lacked authentication and field-level filtering for author email addresses. |
+| 2231261 | medium | unauthenticated search index exposure | Missing authentication and network access restrictions on a publicly reachable search datastore. |
+| 724944 | low | GraphQL internal activity metadata leak | Authorization filtering did not exclude team-only internal activity IDs and timestamps from report metadata fields visible to external participants. |
+| 1264725 | low | GraphQL profile query privacy bypass | GraphQL public profile resolver failed to enforce the user's feedback visibility preference. |
+| 476439 | low | authentication response timing user enumeration | Password verification response timing varied between existing and non-existing accounts when processing oversized passwords. |
+| 2383486 | low | cloud storage exposed git directory | Object storage bucket permissions blocked root listing while leaving internal version-control metadata files publicly readable. |
+| 605608 | low | endpoint error response existence oracle | Missing uniform authorization error handling before checking whether a target project slug exists. |
+| 895730 | low | federated contacts menu group bypass | The header contacts menu fails to enforce local group isolation rules when displaying contacts synced from federated instances. |
+| 2122644 | low | incomplete user redaction in PDF export | The PDF export redaction logic only masked users who posted comments and omitted actors referenced solely in disclosure-approval activity events. |
+| 669365 | low | indexed internal security audit PDFs | Hosting proprietary security assessment and scan reports in an unauthenticated public web asset directory. |
+| 231805 | low | missing cache control on sensitive page | Authenticated pages containing sensitive credentials omit strict cache-control directives such as no-store and no-cache. |
+| 645264 | low | notification privacy setting bypass | The external contributor invitation mailer bypassed the program's content-suppression email notification setting. |
 
 Full originals: https://hackerone.com/reports/<id> for each ID above.
 

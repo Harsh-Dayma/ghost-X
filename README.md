@@ -4,6 +4,12 @@ GHOST-X is a structured, source-cited web vulnerability assessment and penetrati
 
 ---
 
+## Master Field Manual & Cross-Reference
+
+- **[VAPT-PLAYBOOK.md](playbooks/VAPT-PLAYBOOK.md)** — Rolled-up field manual with intake, surface mapping, test order, one-page digests for all 28 chapters, finding standard, and coverage gaps.
+- **[CROSS-REFERENCE.md](playbooks/CROSS-REFERENCE.md)** — 28-chapter × 12-surface matrix mapping application surfaces to first tests.
+- **[STATUS.md](playbooks/STATUS.md)** — Corpus coverage, read counts, on-topic rates, and variant stats.
+
 ## Testing Chapters
 
 | Vulnerability Class | Description | Playbook Link |
@@ -24,6 +30,18 @@ GHOST-X is a structured, source-cited web vulnerability assessment and penetrati
 | **GraphQL Vulnerabilities** | Introspection, query manipulation, node ID bypasses | [graphQL.md](playbooks/graphQL.md) |
 | **Insecure Deserialization** | Object stream tampering across Java, PHP, Ruby, and Python | [deserialization.md](playbooks/deserialization.md) |
 | **CORS Misconfigurations** | Insecure wildcard reflection and null origin acceptance | [cors.md](playbooks/cors.md) |
+| **Prototype Pollution** | Client/server object-merge pollution to XSS/RCE | [prototype-pollution.md](playbooks/prototype-pollution.md) |
+| **Web Cache Poisoning & Deception** | Unkeyed headers/params and path-confusion caching | [web-cache.md](playbooks/web-cache.md) |
+| **File Upload Vulnerabilities** | Extension/MIME bypasses, polyglots, and path overwrites | [file-upload.md](playbooks/file-upload.md) |
+| **HTTP Request Smuggling** | CL.TE / TE.CL / H2 desync and cache/auth bypasses | [request-smuggling.md](playbooks/request-smuggling.md) |
+| **OAuth Misconfigurations** | `redirect_uri` bypasses, state/CSRF, and token leakage | [oauth.md](playbooks/oauth.md) |
+| **XML External Entity (XXE)** | Out-of-band exfiltration, SSRF, and file read via XML/SAML | [xxe.md](playbooks/xxe.md) |
+| **JWT Vulnerabilities** | `alg: none`, key confusion, weak secrets, and `kid` injection | [jwt.md](playbooks/jwt.md) |
+| **Server-Side Template Injection (SSTI)** | Template expression evaluation to RCE/file read | [ssti.md](playbooks/ssti.md) |
+| **Mobile & Deep Link Security** | Exported components, WebView UXSS, and deep-link hijacks | [mobile.md](playbooks/mobile.md) |
+| **Email Header Injection** | SMTP/CRLF header injection and SPF/DMARC spoofing | [email-header.md](playbooks/email-header.md) |
+| **Clickjacking** | Missing `X-Frame-Options` / CSP `frame-ancestors` UI redress | [clickjacking.md](playbooks/clickjacking.md) |
+| **Denial of Service (DoS)** | ReDoS, algorithmic complexity, and resource exhaustion | [dos.md](playbooks/dos.md) |
 
 ---
 

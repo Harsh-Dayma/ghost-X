@@ -1,14 +1,19 @@
 # Authentication bypass (auth-bypass) — testing playbook
 
-> Built for authorized testing only, from publicly disclosed HackerOne reports. Every claim traces to a report ID; open it for the full original write-up. Sources: classified/auth-bypass/ (511 reports; 300 largest read, 135 on-topic).
+> **Authorized testing only.** Built from publicly disclosed HackerOne reports; every claim traces to a report ID for the full original write-up.
+> **Corpus stats (`classified/auth-bypass/`):** 511 reports in folder | 300 largest read | 135 on-topic (45.0%) | **Top variants:** SAML XML signature wrapping (2), reusable password reset token post-reset (2), missing session invalidation after 2FA (2), session fixation missing cookie rotation (1), cloud identity mapping validation bypass (1) | **Top surfaces:** 2FA/MFA/OTP/TOTP flows (33), password reset & recovery tokens (31), email/phone/registration verification (18), SSO/SAML/OAuth federation (16), login & credential checks (12), unauthenticated endpoints & path ACLs (12).
 
 ## 1. What this test is trying to learn
 
-Whether any authentication boundary — primary login, password reset and account recovery, email or phone verification, multi-factor authentication (2FA/MFA/OTP/TOTP), SSO/SAML/OAuth federation, session lifecycle, or exposed admin and API routes — can be skipped, forged, brute-forced, replayed, or overridden so that an unauthenticated or unauthorized caller obtains an authenticated session or changes credentials without proving identity. The end state you are ruling in or out: obtaining a valid session, disabling or bypassing an auth factor, or taking over an account without possessing the required credentials or verification proof.
+This test determines whether any authentication boundary can be skipped, forged, brute-forced, replayed, or overridden. It covers primary login, password reset and account recovery, email or phone verification, multi-factor authentication (2FA/MFA/OTP/TOTP), SSO/SAML/OAuth federation, session lifecycle, and exposed admin or API routes.
+
+The end state you are ruling in or out: an unauthenticated or unauthorized caller obtaining a valid session, disabling or bypassing an auth factor, or taking over an account without proving identity.
 
 ## 2. When to run it
 
-Worth concentrated effort on every target with user accounts or protected interfaces, especially when the application exposes: multi-step login, phone/OTP/TOTP verification, or mandatory 2FA policies; password reset, recovery, or email-change flows; passwordless signup or account-merge workflows; SAML, OpenID, OAuth, or third-party identity-provider integrations; mobile APIs alongside web forms; or admin, staging, preview, VPN, and container-registry endpoints. Skip deep authentication testing only on purely public static sites with zero login, session state, or credential-gated routes.
+Run concentrated authentication testing on every target with user accounts or protected interfaces. Prioritize applications that expose multi-step login, phone/OTP/TOTP verification, mandatory 2FA policies, password reset or email-change flows, passwordless signup, account merging, or SAML/OpenID/OAuth federation. Also test mobile APIs alongside web forms and any exposed admin, staging, preview, VPN, or container-registry endpoints.
+
+Skip deep authentication testing only on purely public static sites with zero login, session state, or credential-gated routes. When authentication succeeds but cross-tenant or role boundaries look weak, continue with [access-control.md](access-control.md), [idor.md](idor.md), and [business-logic.md](business-logic.md).
 
 ## 3. What you need already
 
@@ -28,36 +33,65 @@ Note: In `auth-bypass_summary.md`, all 132 distinct raw variant labels individua
 | 6   | Unauthenticated direct endpoints, admin/staging portals, & path-normalization ACLs (12 reports) | Exposed staging/admin portals and container registries lacking auth challenges, direct session/admin initialization routes, preview password bypasses, and dot-segment path traversal or path-normalization mismatches bypassing reverse-proxy or VPN ACLs                                                                                                 | 924487, 2414707, 1004007, 470749, 1146600, 622864, 1256375, 2518407, 2334420, 134521, 1035742, 686015                                                                                                                                                                                       |
 | 7   | Session token lifecycle, cookies, & cryptographic validation (10 reports)                       | Session identifier rotation across login and state changes, deterministic/shared unverified session tokens, predictable user-ID cookies, parent-domain cookie scoping, post-logout token reuse, padding-oracle token forgery, and signature bypasses on expired presigned URLs                                                                             | 237184, 1245762, 423136, 1486341, 728110, 2337427, 1114347, 3101207, 215859, 737058                                                                                                                                                                                                         |
 
+### How hunters actually found these
+
+- **Intercepting and tampering with OTP/login responses and UI-disabled fields:** Hunters used an HTTP proxy to flip client-side JSON verification statuses (`2762462`, `1490470`), edited UI-disabled email fields directly in profile API payloads (`906790`), and interrupted OTP flows mid-step to check persisted server state (`2501984`, `332632`).
+- **Comparing controls across parallel routes and legacy interfaces:** Hunters diffed password-update and email-update handlers for missing re-authentication (`223461`), tested whether XML-RPC or mobile APIs skipped SSO/2FA limits enforced on web forms (`138869`, `202425`), and called IdP user-pool APIs directly when the UI locked attributes (`1342088`).
+- **Auditing open-source and SDK auth code for query and parsing bugs:** Hunters inspected backend login, SAML, and uniqueness code to find raw JSON passed to NoSQL queries (`1447619`), array-batched ORM lookups (`1559262`), SAML signature-to-assertion mismatches (`812064`), unescaped `postMessage` regexes (`129873`), and untrimmed whitespace checks (`273647`).
+- **Re-testing token lifecycles, session rotation, and dismissed flows:** Hunters requested multiple reset tokens to test cross-invalidation (`772886`), checked cookie rotation after login (`423136`), probed SSO/account-merge edge cases (`796956`, `976603`), and revisited dismissed UI-only reports to prove persisted state changes (`1350401`).
+- **Checking exposed infrastructure and search-indexed links:** Hunters probed internet-exposed container registries lacking credentials (`924487`) and dorked search engines for indexed confirmation token URLs (`1817214`).
+
 ## 5. Procedure
 
-**Step 1 — map authentication entry points, exposed portals, and path ACL boundaries.** Inventory every login interface (web, mobile API, legacy XML-RPC as in `138869`, autologin as in `1081986`), staging or preview host (`686015`, `1256375`), container registry (`924487`), and admin/session initialization route (`1146600`, `1035742`, `2414707`). Test direct unauthenticated requests to sensitive endpoints (`134521`, `470749`, `2334420`), check for default vendor credentials on admin, repository, or monitoring dashboards (`1168104`, `435457`, `1700896`), and probe path-normalization and dot-segment traversal sequences against reverse-proxy or VPN ACLs (`622864`, `1004007`, `2518407`). Stop once every exposed portal, API, and ACL-protected path has a baseline unauthenticated verdict.
+**Step 1 — Map authentication entry points, exposed portals, and path ACL boundaries.**
+- Inventory every login interface (web, mobile API, legacy XML-RPC as in `138869`, autologin as in `1081986`), staging or preview host (`686015`, `1256375`), container registry (`924487`), and admin/session initialization route (`1146600`, `1035742`, `2414707`).
+- Send direct unauthenticated requests to sensitive endpoints (`134521`, `470749`, `2334420`), check for default vendor credentials on admin, repository, or monitoring dashboards (`1168104`, `435457`, `1700896`), and probe dot-segment traversal or path-normalization sequences against reverse-proxy and VPN ACLs (`622864`, `1004007`, `2518407`).
+- *Expected outcome:* Every exposed portal, API, and ACL-protected path rejects unauthenticated requests and default credentials.
+- *Stop when:* Every discovered entry point and ACL-protected path has a verified unauthenticated baseline verdict.
 
-**Step 2 — test primary login credential validation, type safety, and rate limiting.** On JSON and form login endpoints, test whether unvalidated parameter types reach database queries—such as passing query-operator objects instead of string tokens in NoSQL backends (`1447619`)—or fail basic input validation (`2143411`, `287758`). Check whether password/API-token comparisons leak timing differences (`277534`), whether login and password-verification endpoints enforce rate limits and lockouts (`1170522`, `766875`), and whether the client enforces login state purely from mutable response statuses (`1490470`) or accepts replayed post-reset responses (`1485788`). Stop when every primary login route verifies credential types, timing safety, server-side state, and brute-force limits.
+**Step 2 — Test primary login credential validation, type safety, and rate limiting.**
+- Send non-string types (such as NoSQL query-operator objects) in JSON and form login parameters (`1447619`) and check for basic input validation failures (`2143411`, `287758`).
+- Check whether password or API-token comparisons leak timing differences (`277534`) and whether login endpoints enforce rate limits and lockouts (`1170522`, `766875`).
+- Intercept login responses to verify the client does not enforce auth purely via mutable status fields (`1490470`) or accept replayed post-reset responses (`1485788`).
+- *Expected outcome:* Login routes reject invalid parameter types, enforce constant-time checks and rate limits, and bind auth state server-side.
+- *Stop when:* Every primary login route verifies credential types, timing safety, server-side state, and brute-force limits.
 
-**Step 3 — audit password reset, recovery, and confirmation token workflows.** Walk through the full reset/recovery flow for your own test accounts and test five failure classes:
-1. *Missing or weak verification*: test empty token values paired with numeric user IDs (`544334`), username-only resets (`566811`), passwordless signup/reset state transitions with arbitrary phone numbers (`143717`), client-supplied email tampering in reset or mandatory post-login password updates (`315879`, `1058015`), and credential exposure in reset responses (`2194928`).
-2. *Token generation and transport*: inspect reset links for cleartext HTTP redirects (`206650`), Host header poisoning (`1108874`, `226659`), predictable time-based hashes (`576504`), or search-indexed confirmation links (`1817214`).
-3. *Rate limiting and batching*: test reset/confirmation code verification for missing throttling (`332632`, `1059758`, `1438213`, `64666`) and test passing arrays of candidate tokens in query or JSON parameters to see if ORM queries evaluate batches in one request (`1559262`).
-4. *Token lifecycle and invalidation*: generate two reset tokens and verify whether redeeming one invalidates the other (`220185`, `283550`, `772886`, `273560`), whether tokens expire (`264090`, `170161`, `161918`), and whether changing/verifying an email or closing an account invalidates prior reset tokens (`244612`, `145896`, `167489`, `244642`).
-5. *Flow-state leaks*: verify whether reset flows leave persistent session cookies (`1004536`), bypass banned-account restrictions (`1959219`), or allow repeated recovery submissions to mark an unverified email verified (`1350401`).
-Stop once every token generation, transport, throttling, and invalidation rule holds across test accounts.
+**Step 3 — Audit password reset, recovery, and confirmation token workflows.** Walk through the full reset flow on owned test accounts and check five failure classes:
+1. *Verify token and identity checks:* Test empty tokens paired with numeric user IDs (`544334`), username-only resets (`566811`), passwordless state transitions on arbitrary phone numbers (`143717`), client-supplied email tampering (`315879`, `1058015`), and credential exposure in reset responses (`2194928`).
+2. *Inspect token generation and transport:* Check reset links for cleartext HTTP redirects (`206650`), Host header poisoning (`1108874`, `226659`), predictable time-based hashes (`576504`), or search-indexed confirmation links (`1817214`).
+3. *Test rate limiting and batching:* Probe reset code endpoints for missing throttling (`332632`, `1059758`, `1438213`, `64666`) and pass candidate token arrays to test ORM batch evaluation (`1559262`).
+4. *Check token lifecycle and invalidation:* Generate two reset tokens and verify redeeming one invalidates the other (`220185`, `283550`, `772886`, `273560`). Confirm tokens expire (`264090`, `170161`, `161918`) and invalidate upon email change, verification, or account closure (`244612`, `145896`, `167489`, `244642`).
+5. *Check flow-state leaks:* Verify reset flows do not leave persistent session cookies (`1004536`), bypass banned-account restrictions (`1959219`), or promote unverified emails after repeated submissions (`1350401`).
+- *Expected outcome:* Reset tokens are high-entropy, single-use, HTTPS-only, rate-limited, and bound to the initiating account and state.
+- *Stop when:* Every token generation, transport, throttling, and invalidation rule holds across test accounts.
 
-**Step 4 — test email, phone, registration, and account-merge verification.** Compare security controls across profile-edit, registration, and account-merge handlers (`223461`, `796956`). Check whether adding or updating an email or phone number requires current-password re-authentication (`223461`, `1087525`, `721341`, `292673`, `146129`), whether UI-disabled email fields remain editable in API payloads (`906790`), and whether interrupting OTP verification persists an unverified phone number (`2501984`). Test duplicate-registration and uniqueness handling using your two test accounts: re-submit an unverified email in passwordless signup (`361194`), test duplicate email registration or unverified-email overwrites (`1679734`, `785833`, `2587953`, `1607645`, `915110`), test trailing whitespace in email-uniqueness lookups (`273647`), flip client-side verification flags in signup requests (`266449`, `2536758`, `2472798`), and switch paths mid-flow during account merging (`796956`). Stop when no unverified address, unverified phone, or route switch grants account ownership.
+**Step 4 — Test email, phone, registration, and account-merge verification.**
+- Compare security controls across profile-edit, registration, and account-merge handlers (`223461`, `796956`).
+- Check whether adding or updating an email or phone number requires current-password re-authentication (`223461`, `1087525`, `721341`, `292673`, `146129`), whether UI-disabled fields remain editable in API payloads (`906790`), and whether interrupting OTP verification persists an unverified phone number (`2501984`).
+- Test duplicate registration and uniqueness across two test accounts: re-submit an unverified email in passwordless signup (`361194`), test duplicate-email overwrites (`1679734`, `785833`, `2587953`, `1607645`, `915110`), test trailing whitespace in uniqueness lookups (`273647`), flip client verification flags (`266449`, `2536758`, `2472798`), and switch paths mid-merge (`796956`).
+- *Expected outcome:* Unverified addresses, unverified phones, whitespace variants, and route switches never grant account ownership.
+- *Stop when:* Every email, phone, registration, and merge handler enforces re-authentication, uniqueness, and verified state.
 
-**Step 5 — probe 2FA, MFA, OTP, and TOTP enforcement end to end.** On accounts with 2FA enabled, test all four layers:
-1. *Response and validation bypass*: intercept verification responses to see if the client trusts mutable JSON `success`/status fields or discloses the code (`2762462`, `1406471`, `1443211`, `777957`); submit empty/blank codes (`897385`), expired TOTP codes (`2588810`), or previously rotated codes (`2529780`); check SMS activation code reuse (`695041`) and phone-change OTP validation (`2588329`).
-2. *Rate limiting across channels*: compare web vs. mobile API 2FA verification endpoints for missing attempt limits (`766578`, `202425`, `903363`, `165727`, `121696`, `1394984`, `979820`).
-3. *Pre-2FA and alternate-flow enforcement*: test whether protected endpoints, payouts, embedded forms, collaborator invites, email confirmation links, or cookie deletion bypass the pending 2FA challenge (`1080839`, `2197244`, `2528919`, `418767`, `2571981`, `2486086`, `1701378`, `2315420`).
-4. *2FA lifecycle and session state*: verify that enrolling, reconfiguring, or removing 2FA requires valid caller ownership, current password, and OTP verification (`810880`, `1139535`, `587910`), that 2FA resets do not auto-disable via passive opt-out timers (`2492631`, `2543342`, `2463279`), and that enabling 2FA invalidates pre-existing active sessions (`1927360`, `2234736`, `1185479`).
-Stop when every factor check is server-enforced, rate-limited, and bound to fresh sessions.
+**Step 5 — Probe 2FA, MFA, OTP, and TOTP enforcement end to end.** On accounts with 2FA enabled, test all four layers:
+1. *Test response and validation bypasses:* Intercept verification responses for mutable JSON status fields or leaked codes (`2762462`, `1406471`, `1443211`, `777957`). Submit blank codes (`897385`), expired TOTP codes (`2588810`), rotated codes (`2529780`), reused SMS activation codes (`695041`), and phone-change OTPs (`2588329`).
+2. *Check rate limiting across channels:* Compare web and mobile API 2FA endpoints for missing attempt limits (`766578`, `202425`, `903363`, `165727`, `121696`, `1394984`, `979820`).
+3. *Test pre-2FA and alternate-flow enforcement:* Verify whether protected endpoints, payouts, embedded forms, collaborator invites, email confirmation links, or cookie deletion bypass pending 2FA challenges (`1080839`, `2197244`, `2528919`, `418767`, `2571981`, `2486086`, `1701378`, `2315420`).
+4. *Audit 2FA lifecycle and session state:* Confirm enrolling, reconfiguring, or removing 2FA requires caller ownership, password, and OTP verification (`810880`, `1139535`, `587910`). Check that resets do not auto-disable via opt-out timers (`2492631`, `2543342`, `2463279`) and that enabling 2FA invalidates prior sessions (`1927360`, `2234736`, `1185479`).
+- *Expected outcome:* Every factor check is server-enforced, rate-limited across all channels, and bound to fresh sessions.
+- *Stop when:* All four 2FA/MFA layers reject tampering, brute force, alternate-flow skips, and stale sessions.
 
-**Step 6 — audit SSO, SAML, OAuth, and federated identity trust boundaries.** Trace every federated login flow from initiation through callback and logout:
-1. *SAML and XML/config handling*: inspect SAML parsing for XML signature wrapping where signature verification binds to a different element than the consumed assertion (`812064`, `356284`), and check for unauthenticated RPCs or missing-certificate short-circuits in SAML setup (`1049375`, `2037902`).
-2. *OAuth, OpenID, and IdP API boundaries*: test swapping the user ID parameter in social login payloads (`202921`), supplying an OAuth token minted for an unrelated application (`314808`), manipulating Host headers in OAuth redirects (`317476`), substituting an attacker-controlled OpenID provider URL (`2401359`), calling the underlying identity provider's user-pool API directly to alter UI-locked attributes (`1342088`), or triggering unauthorized provisioning (`208407`, `671406`).
-3. *SDK origins, tenant routing, and logout*: audit `postMessage` origin regexes for unescaped wildcard dots (`129873`), test SSO entity identifiers with trailing whitespace for tenant collisions (`976603`) and cloud identity-mapping validation (`1580493`), verify whether legacy XML-RPC accepts SSO placeholder passwords (`138869`), and test whether logging out of the app leaves the IdP/SAML session active (`1971610`).
-Stop once every federated assertion, token audience, origin check, and logout teardown is verified.
+**Step 6 — Audit SSO, SAML, OAuth, and federated identity trust boundaries.** Trace every federated login flow from initiation through callback and logout:
+1. *Inspect SAML and XML/config handling:* Check SAML parsing for XML signature wrapping where signature checks bind to a different element than the consumed assertion (`812064`, `356284`), and test for unauthenticated RPCs or missing-certificate short-circuits (`1049375`, `2037902`).
+2. *Test OAuth, OpenID, and IdP API boundaries:* Swap user IDs in social login payloads (`202921`), supply OAuth tokens from unrelated apps (`314808`), manipulate Host headers in OAuth redirects (`317476`), substitute attacker OpenID provider URLs (`2401359`), call IdP user-pool APIs directly (`1342088`), and test unauthorized provisioning (`208407`, `671406`).
+3. *Audit SDK origins, tenant routing, and logout:* Check `postMessage` origin regexes for unescaped dots (`129873`), test SSO entity IDs with trailing whitespace (`976603`) and cloud identity mappings (`1580493`), check legacy XML-RPC for SSO placeholder passwords (`138869`), and verify logout terminates the IdP/SAML session (`1971610`).
+- *Expected outcome:* Federated logins validate assertion bindings, token audiences, provider allowlists, and origin checks, and tear down IdP sessions on logout.
+- *Stop when:* Every federated assertion, token audience, origin check, and logout teardown is verified.
 
-**Step 7 — verify session token rotation, cookie scoping, and signed-token cryptography.** Check whether session identifiers rotate after login and state transitions (`237184`, `1486341`, `1114347`), whether pending verification flows issue deterministic per-user tokens (`1245762`) or predictable user-ID cookies (`215859`), whether cookies scope broadly across subdomains (`423136`), and whether session tokens remain valid after logout (`737058`, `3101207`). Finally, probe encrypted or presigned tokens for padding-oracle forgery (`728110`) and verify that expired presigned URLs still enforce signature checks rather than short-circuiting (`2337427`). Stop once session identifiers are random, rotated on auth transitions, invalidated on logout, and cryptographically verified before use.
+**Step 7 — Verify session token rotation, cookie scoping, and signed-token cryptography.**
+- Check whether session identifiers rotate after login and state transitions (`237184`, `1486341`, `1114347`), whether pending flows issue deterministic tokens (`1245762`) or predictable user-ID cookies (`215859`), and whether cookies scope broadly across subdomains (`423136`).
+- Confirm session tokens invalidate on logout (`737058`, `3101207`), probe encrypted tokens for padding-oracle forgery (`728110`), and verify expired presigned URLs still enforce signature checks (`2337427`).
+- *Expected outcome:* Session tokens are random, rotated on auth transitions, narrowly scoped, invalidated on logout, and cryptographically verified before use.
+- *Stop when:* Every session lifecycle and signed-token check passes across login, state-change, and logout transitions.
 
 ## 6. How to prove it
 
@@ -73,46 +107,48 @@ Collect the minimal, non-destructive proof strictly between test accounts or con
 
 ## 8. What the read reports teach, in one line each
 
-- 1559262 — passing an array of confirmation tokens into an unvalidated ORM lookup batches brute-force checks inside a single request.
-- 138869 — disabling web-form login for SSO users leaves legacy XML-RPC interfaces open to static placeholder passwords.
-- 766578 — mobile phone-login verification tokens that never expire turn a short OTP into an unbounded brute-force target.
-- 223461 — comparing password-update and email-update routes reveals missing current-password re-authentication on email changes.
-- 1447619 — unvalidated JSON login parameters passed to NoSQL queries let query-operator objects retrieve an admin token.
-- 576504 — deriving password recovery tokens from non-cryptographic timestamps shrinks token entropy to enumerable windows.
-- 906790 — disabling an email field in the profile UI does not stop the backend API from applying unverified email updates.
-- 796956 — switching URL paths mid-flow during account merging skips primary-account password verification while preserving query context.
-- 202425 — mobile profile-edit APIs validating 4-digit SMS codes without lockouts or invalidation fall to sequential guessing.
-- 273647 — querying email uniqueness without trimming trailing whitespace bypasses duplicate checks to issue verification links.
-- 129873 — passing `event.origin` to `String.prototype.search()` turns literal hostname dots into regex wildcards for lookalike domains.
-- 2762462 — trusting mutable client-side JSON verification statuses lets proxy-modified OTP responses complete login/registration.
-- 2501984 — interrupting OTP verification exposes whether the backend prematurely persists an unverified recovery phone number.
-- 423136 — failing to rotate session cookies at login combines with parent-domain cookie scoping to turn subdomain XSS into session fixation.
-- 812064 — validating the first XML signature without verifying binding to the extracted SAML `Response` enables signature wrapping.
-- 2401359 — OpenID 2.0 login flows that fail to allowlist client-supplied provider URLs accept attacker-controlled identity providers.
-- 148151 — external SMB auth relying on share-listing commands succeeds as guest under default Samba configurations.
-- 587910 — GraphQL mutations for disabling 2FA can verify the OTP/backup code while completely ignoring the password field.
-- 202921 — mobile social login APIs must derive user identity from the OAuth token at the IdP rather than trusting a client-supplied user ID.
-- 361194 — passwordless signup endpoints that log callers into existing unverified accounts let anyone hijack unverified emails.
-- 2571981 — mandatory 2FA policies enforced on direct access can be bypassed through collaborator invitation acceptance flows.
-- 2492631 — 2FA reset flows built on passive opt-out cancellation emails automatically strip 2FA after a fixed waiting window.
-- 2588810 — overly wide TOTP time-step windows allow expired authenticator codes to succeed well past rotation.
-- 1406471 — registration flows that create accounts based on client-side boolean verification indicators skip server-side OTP enforcement.
-- 2587953 — email update handlers missing uniqueness and ownership checks overwrite and delete another user's registered account.
-- 2529780 — failing to invalidate earlier TOTP codes as newer codes rotate extends the lifetime of valid codes.
-- 143717 — passwordless mobile signup state endpoints lacking ownership checks allow setting passwords on arbitrary phone numbers.
-- 1049375 — unauthenticated SAML provider registration paired with a missing-certificate short-circuit allows forged admin assertions.
-- 277534 — non-constant-time equality checks on application passwords allow timing recovery that bypasses subsequent OTP prompts.
-- 544334 — failing to reject empty reset token parameters turns an incremental numeric user ID into an immediate password reset.
-- 810880 — unauthenticated 2FA enrollment combined with credential-free 2FA verification yields direct account takeover.
-- 165727 — mobile sign-in APIs frequently omit the 2FA attempt rate limiting enforced on the web application.
-- 1058015 — post-OTP mandatory password-change forms that trust a client-supplied email parameter let callers reset other accounts.
-- 1108874 — building password reset URLs from the HTTP `Host` header leaks valid reset tokens to attacker-controlled servers.
-- 206650 — cleartext HTTP reset links and tracking redirects expose password reset tokens to passive network interception.
-- 622864 — improper URL path normalization on exposed VPN appliances lets dot-segment traversal bypass authentication checks.
-- 314808 — failing to verify the OAuth token's target app/audience ID lets tokens from unrelated apps authenticate users.
-- 244612 — verifying a new email address must invalidate previously issued, unused password reset links tied to the old email.
-- 1971610 — application logout that omits IdP/SAML session termination allows one-click re-authentication without credentials.
-- 979820 — automated intruder testing on email-based 2FA verification quickly reveals missing per-account rate limits or lockouts.
+| Report ID | Severity | Variant | One-line lesson |
+| --- | --- | --- | --- |
+| 1447619 | critical | NoSQL operator injection in login | Unvalidated JSON login parameters passed to NoSQL queries let query-operator objects retrieve an admin token. |
+| 1406471 | critical | client response manipulation OTP bypass | Registration flows that create accounts based on client-side boolean verification indicators skip server-side OTP enforcement. |
+| 2762462 | critical | client-side OTP response manipulation | Trusting mutable client-side JSON verification statuses lets proxy-modified OTP responses complete login or registration. |
+| 544334 | critical | empty password reset token validation | Failing to reject empty reset token parameters turns an incremental numeric user ID into an immediate password reset. |
+| 1058015 | critical | login password update email tampering | Post-OTP mandatory password-change forms that trust a client-supplied email parameter let callers reset other accounts. |
+| 766578 | critical | missing OTP login token expiration | Mobile phone-login verification tokens that never expire turn a short OTP into an unbounded brute-force target. |
+| 1108874 | critical | password reset Host header poisoning | Building password reset URLs from the HTTP `Host` header leaks valid reset tokens to attacker-controlled servers. |
+| 1049375 | critical | unauthenticated SAML configuration bypass | Unauthenticated SAML provider registration paired with a missing-certificate short-circuit allows forged admin assertions. |
+| 202921 | critical | unverified OAuth user ID parameter | Mobile social login APIs must derive user identity from the OAuth token at the IdP rather than trusting a client-supplied user ID. |
+| 2501984 | critical | unverified phone number state persistence | Interrupting OTP verification exposes whether the backend prematurely persists an unverified recovery phone number. |
+| 812064 | high | SAML XML signature wrapping | Validating the first XML signature without verifying binding to the extracted SAML `Response` enables signature wrapping. |
+| 2588810 | high | TOTP expired code acceptance | Overly wide TOTP time-step windows allow expired authenticator codes to succeed well past rotation. |
+| 2529780 | high | TOTP expired code reuse bypass | Failing to invalidate earlier TOTP codes as newer codes rotate extends the lifetime of valid codes. |
+| 622864 | high | VPN web path traversal auth bypass | Improper URL path normalization on exposed VPN appliances lets dot-segment traversal bypass authentication checks. |
+| 206650 | high | cleartext HTTP password reset token | Cleartext HTTP reset links and tracking redirects expose password reset tokens to passive network interception. |
+| 2571981 | high | collaborator invite 2FA policy bypass | Mandatory 2FA policies enforced on direct access can be bypassed through collaborator invitation acceptance flows. |
+| 576504 | high | predictable time-based recovery token | Deriving password recovery tokens from non-cryptographic timestamps shrinks token entropy to enumerable windows. |
+| 277534 | high | timing side-channel password bypass | Non-constant-time equality checks on application passwords allow timing recovery that bypasses subsequent OTP prompts. |
+| 314808 | high | unvalidated third-party oauth token | Failing to verify the OAuth token's target app/audience ID lets tokens from unrelated apps authenticate users. |
+| 2587953 | high | unverified email change account takeover | Email update handlers missing uniqueness and ownership checks overwrite and delete another user's registered account. |
+| 796956 | medium | account merge password verification bypass | Switching URL paths mid-flow during account merging skips primary-account password verification while preserving query context. |
+| 979820 | medium | missing rate limit MFA verification | Automated intruder testing on email-based 2FA verification quickly reveals missing per-account rate limits or lockouts. |
+| 202425 | medium | missing rate limit on 2FA OTP | Mobile profile-edit APIs validating 4-digit SMS codes without lockouts or invalidation fall to sequential guessing. |
+| 2492631 | medium | opt-out 2FA reset flow bypass | 2FA reset flows built on passive opt-out cancellation emails automatically strip 2FA after a fixed waiting window. |
+| 244612 | medium | stale reset token after email change | Verifying a new email address must invalidate previously issued, unused password reset links tied to the old email. |
+| 810880 | medium | unauthenticated 2FA enrollment and verification | Unauthenticated 2FA enrollment combined with credential-free 2FA verification yields direct account takeover. |
+| 2401359 | medium | unvalidated identity provider URL | OpenID 2.0 login flows that fail to allowlist client-supplied provider URLs accept attacker-controlled identity providers. |
+| 906790 | medium | unverified email account update | Disabling an email field in the profile UI does not stop the backend API from applying unverified email updates. |
+| 1559262 | low | array parameter token batching rate-limit bypass | Passing an array of confirmation tokens into an unvalidated ORM lookup batches brute-force checks inside a single request. |
+| 223461 | low | passwordless email change handler | Comparing password-update and email-update routes reveals missing current-password re-authentication on email changes. |
+| 587910 | low | unvalidated password during 2FA removal | GraphQL mutations for disabling 2FA can verify the OTP/backup code while completely ignoring the password field. |
+| 273647 | none | trailing whitespace email uniqueness bypass | Querying email uniqueness without trimming trailing whitespace bypasses duplicate checks to issue verification links. |
+| 361194 | none | unverified signup email session hijacking | Passwordless signup endpoints that log callers into existing unverified accounts let anyone hijack unverified emails. |
+| 138869 | n/a | SSO default password via legacy XMLRPC | Disabling web-form login for SSO users leaves legacy XML-RPC interfaces open to static placeholder passwords. |
+| 165727 | n/a | mobile API 2FA rate-limit bypass | Mobile sign-in APIs frequently omit the 2FA attempt rate limiting enforced on the web application. |
+| 148151 | n/a | permissive SMB share listing authentication | External SMB auth relying on share-listing commands succeeds as guest under default Samba configurations. |
+| 1971610 | n/a | persistent SSO session after logout | Application logout that omits IdP/SAML session termination allows one-click re-authentication without credentials. |
+| 129873 | n/a | regex wildcard postMessage origin bypass | Passing `event.origin` to `String.prototype.search()` turns literal hostname dots into regex wildcards for lookalike domains. |
+| 423136 | n/a | session fixation via cookie scoping | Failing to rotate session cookies at login combines with parent-domain cookie scoping to turn subdomain XSS into session fixation. |
+| 143717 | n/a | unauthenticated password reset endpoint | Passwordless mobile signup state endpoints lacking ownership checks allow setting passwords on arbitrary phone numbers. |
 
 Full originals: https://hackerone.com/reports/<id> for each ID above.
 

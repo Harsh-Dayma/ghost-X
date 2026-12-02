@@ -1,6 +1,8 @@
 # Cross-Origin Resource Sharing (cors) — testing playbook
 
-> Built for authorized testing only, from publicly disclosed HackerOne reports. Every claim traces to a report ID; open it for the full original write-up. Sources: classified/cors/ (58 reports; 58 largest read, 41 on-topic).
+> Built for authorized testing only, from publicly disclosed HackerOne reports. Every claim traces to a report ID; open it for the full original write-up. Sources: `classified/cors/` (58 reports; 58 largest read, 41 on-topic).
+>
+> **Stats:** 58 reports in folder · 58 read · 41 on-topic (70.7%) · Top variants: `arbitrary origin reflection with credentials` (7), `credentialed arbitrary origin reflection` (3), `unkeyed origin header cache poisoning` (2), `wildcard origin policy on endpoint` (2), `arbitrary origin reflection on API` (2) · Top surfaces: authenticated REST/JSON APIs, login/auth endpoints, real-time/WebSocket & polling routes, cached API/CDN endpoints, analytics/tracking endpoints.
 
 ## 1. What this test is trying to learn
 
@@ -29,6 +31,8 @@ Worth concentrated effort on any web application, single-page application (SPA),
 
 Skip deep CORS testing on completely static asset domains (serving public images, static CSS bundles, or font files) that handle no user data and maintain no session state, unless intermediate caching layers can be poisoned to deny legitimate client origins access to site assets.
 
+Related chapters: pair CORS checks with [access-control.md](access-control.md) for cross-origin authorization gaps, [csrf.md](csrf.md) when stolen tokens enable state-changing actions, [idor.md](idor.md) for exposed object-level API endpoints, and [info-disclosure.md](info-disclosure.md) for sensitive metadata leaks.
+
 ## 3. What you need already
 
 - An intercepting HTTP proxy (such as Burp Suite) configured to capture HTTP traffic, inspect response headers, and inject custom `Origin` request headers across GET, POST, and OPTIONS requests;
@@ -46,44 +50,52 @@ Note: In `cors_summary.md`, exactly 2 variants reach the `>= 3` report threshold
 | 1 | Arbitrary origin reflection with credentials on REST & authenticated service endpoints (7 reports) | Inject untrusted `Origin` headers on authenticated REST API GET/POST requests, login form endpoints, and token services; inspect whether the server dynamically echoes the injected origin in `Access-Control-Allow-Origin` while returning `Access-Control-Allow-Credentials: true` | 1005374, 1771149, 2332728, 470298, 1530581, 995144, 733017 |
 | 2 | Credentialed arbitrary origin reflection across dashboards, WebSocket info, & tracking endpoints (3 reports) | Supply arbitrary `Origin` headers on authenticated dashboard routes, WebSocket setup/info endpoints, and analytics tracking endpoints (including via `OPTIONS` preflight requests); check for origin reflection with credentials enabled | 1199527, 859688, 954512 |
 
+### How hunters actually found these
+
+- **Proxying authenticated API and login traffic with swapped `Origin` headers:** Hunters intercepted routine GET and POST requests to REST APIs (`1005374`, `470298`, `995144`, `1530581`, `2332728`), login forms (`1771149`), dashboards (`1199527`), and token-listing endpoints (`733017`), replacing `Origin` with an external domain to spot dynamic reflection.
+- **Probing real-time, WebSocket, and analytics routes via `OPTIONS` preflight:** Researchers targeted WebSocket info endpoints (`859688`), real-time polling routes (`311805`, `372452`), and analytics tracking paths (`954512`) with `OPTIONS` preflight requests and modified `Origin` headers.
+- **Testing origin validation edge cases with lookalike domains:** When arbitrary origins were blocked, hunters tested custom allowlists using domains containing the target brand as a substring (`426147`), prefix (`1192147`), or suffix (`168574`).
+- **Checking cached APIs and CDNs for unkeyed `Origin` reflection:** Hunters sent arbitrary `Origin` headers to cached REST APIs (`591302`, `921704`) and polling or chat endpoints (`288912`, `417453`), inspecting `Vary: Origin` and cache headers for cross-client poisoning.
+- **Confirming cross-origin readability from an external HTML/JS page:** Rather than stopping at response headers, researchers hosted minimal HTML pages executing credentialed `fetch()` or `XMLHttpRequest` calls (`733017`, `859688`, `772744`, `372452`) to prove browser-side data exfiltration.
+
 ## 5. Procedure
 
-**Step 1 — inventory authenticated endpoints, login forms, and stateful API routes.** Map the target application across routine browsing, authentication, dashboard navigation, and API interactions (`1005374`, `1199527`, `1530581`). Filter proxy history to identify endpoints handling sensitive information:
+**Step 1 — Inventory authenticated endpoints, login forms, and stateful API routes.** Map the target application across routine browsing, authentication, dashboard navigation, and API interactions (`1005374`, `1199527`, `1530581`). Filter proxy history to identify endpoints handling sensitive information:
 1. *Credential and token services*: endpoints displaying user API keys, secret credentials, or personal access tokens (`733017`);
 2. *REST & JSON web services*: endpoints serving user profiles, account metadata, and private records (`1005374`, `470298`, `1530581`, `2332728`, `995144`);
 3. *Authentication interfaces*: login POST routes and session initialization forms (`1771149`);
 4. *Real-time and tracking services*: WebSocket connection/info endpoints (`859688`) and analytics tracking endpoints (`954512`);
 5. *Administrative and user dashboards*: authenticated dashboard routes and workspace views (`1199527`).
-Stop once every stateful or sensitive API endpoint has a recorded baseline request in your intercepting proxy.
+Expected outcome: a prioritized list of stateful and sensitive endpoints with baseline requests captured in your proxy. Stop once every stateful or sensitive API endpoint has a recorded baseline request.
 
-**Step 2 — probe for arbitrary origin reflection across GET and POST endpoints.** Intercept requests to sensitive endpoints in your proxy and inject an external, third-party `Origin` header (such as `https://attacker.example.com`):
-1. *GET requests*: test authenticated JSON, XML, and REST endpoints by supplying the external `Origin` (`1005374`, `470298`, `1530581`, `995144`, `1199527`, `2332728`). Observe whether the server blindly reflects the supplied origin in `Access-Control-Allow-Origin`.
+**Step 2 — Probe for arbitrary origin reflection across GET and POST endpoints.** Intercept requests to sensitive endpoints in your proxy and inject an external, third-party `Origin` header (such as `https://attacker.example.com`):
+1. *GET requests*: test authenticated JSON, XML, and REST endpoints by supplying the external `Origin` (`1005374`, `470298`, `1530581`, `995144`, `1199527`, `2332728`). Check whether the server reflects the supplied origin in `Access-Control-Allow-Origin`.
 2. *POST and login requests*: submit requests to form handlers, login routes, or stateful actions with an external `Origin` (`1771149`). Check whether the server echoes the caller's origin into the CORS response header.
-3. *Token and key endpoints*: test credential management routes to verify if origin reflection is enabled on privileged secret-retrieval endpoints (`733017`).
-Stop when the origin reflection behavior across all sensitive endpoints is cataloged.
+3. *Token and key endpoints*: test credential management routes to see if origin reflection is enabled on secret-retrieval endpoints (`733017`).
+Expected outcome: a clear determination of which sensitive endpoints echo arbitrary `Origin` values in `Access-Control-Allow-Origin`. Stop when origin reflection behavior across all sensitive endpoints is cataloged.
 
-**Step 3 — evaluate the credentials configuration (`Access-Control-Allow-Credentials`).** For every endpoint that reflects the supplied origin, check the accompanying CORS headers:
-1. *Credentials header verification*: inspect the response for `Access-Control-Allow-Credentials: true` (`1005374`, `1771149`, `2332728`, `470298`, `1530581`, `995144`, `733017`, `1199527`).
-2. *Authentication binding*: verify whether the endpoint utilizes cookie-based session identifiers or HTTP authentication that modern browsers transmit during credentialed cross-origin requests.
-3. *Missing allowlist verification*: confirm that the server does not enforce a strict allowlist of trusted origins, but instead dynamically adopts any value provided in the client's `Origin` header.
-Stop when all endpoints reflecting arbitrary origins with credentials enabled are confirmed.
+**Step 3 — Evaluate the credentials configuration (`Access-Control-Allow-Credentials`).** For every endpoint that reflects the supplied origin, inspect the accompanying CORS headers:
+1. *Credentials header verification*: check the response for `Access-Control-Allow-Credentials: true` (`1005374`, `1771149`, `2332728`, `470298`, `1530581`, `995144`, `733017`, `1199527`).
+2. *Authentication binding*: verify whether the endpoint relies on cookie-based sessions or HTTP authentication that browsers send on credentialed cross-origin requests.
+3. *Missing allowlist verification*: confirm that the server dynamically adopts any client-supplied `Origin` value rather than enforcing a strict allowlist.
+Expected outcome: a confirmed list of endpoints that reflect arbitrary origins alongside `Access-Control-Allow-Credentials: true`. Stop when all credentialed reflection endpoints are confirmed.
 
-**Step 4 — test OPTIONS preflight handling on non-simple methods and real-time endpoints.** Some modern APIs and streaming services only process CORS policies through preflight negotiations:
-1. *Preflight probing*: send an `OPTIONS` request to the target endpoint specifying an untrusted `Origin`, `Access-Control-Request-Method: GET` (or `POST`), and any custom headers used by the application (`954512`). Check if the preflight response returns `Access-Control-Allow-Origin` echoing your origin with `Access-Control-Allow-Credentials: true`.
-2. *WebSocket and real-time routes*: test WebSocket info or handshake negotiation endpoints (`859688`) using modified origin headers to verify whether cross-origin scripts can read connection tokens or establish authenticated communications.
-Stop when preflight CORS responses and real-time endpoint policies have been audited.
+**Step 4 — Test OPTIONS preflight handling on non-simple methods and real-time endpoints.** Some modern APIs and streaming services only process CORS policies through preflight negotiations:
+1. *Preflight probing*: send an `OPTIONS` request specifying an untrusted `Origin`, `Access-Control-Request-Method: GET` (or `POST`), and any custom application headers (`954512`). Check whether the preflight response echoes your origin with `Access-Control-Allow-Credentials: true`.
+2. *WebSocket and real-time routes*: test WebSocket info or handshake endpoints (`859688`) with modified `Origin` headers to check if cross-origin scripts can read connection tokens.
+Expected outcome: verified preflight and real-time CORS header policies across non-simple and streaming endpoints. Stop when preflight CORS responses and real-time endpoint policies are audited.
 
-**Step 5 — verify cross-origin read capability from an external test origin.** To confirm that browser Same-Origin Policy protections are bypassed in practice:
-1. *Stage test page*: host a minimal HTML test page on an external test domain within your control (`733017`, `859688`).
-2. *Execute credentialed request*: write a benign JavaScript script executing an asynchronous cross-origin request (`fetch()` with `credentials: 'include'` or `XMLHttpRequest` with `withCredentials = true`) targeting the vulnerable endpoint while authenticated in your browser session (`733017`, `859688`).
-3. *Observe browser access*: confirm that the browser allows the JavaScript script on the external domain to read and inspect the response body without being blocked by CORS enforcement (`733017`, `1005374`).
-Stop when cross-origin response readability is proven in an actual browser execution context.
+**Step 5 — Verify cross-origin read capability from an external test origin.** Confirm that browser Same-Origin Policy protections are bypassed in practice:
+1. *Stage test page*: host a minimal HTML test page on an external test domain under your control (`733017`, `859688`).
+2. *Execute credentialed request*: run a benign JavaScript `fetch()` (with `credentials: 'include'`) or `XMLHttpRequest` (with `withCredentials = true`) targeting the vulnerable endpoint while authenticated (`733017`, `859688`).
+3. *Observe browser access*: confirm that the browser lets the external script read the response body without CORS errors (`733017`, `1005374`).
+Expected outcome: reproducible browser proof that an untrusted origin can read authenticated responses. Stop when cross-origin response readability is proven in a live browser context.
 
-**Step 6 — trace data sensitivity and establish the impact chain.** Evaluate the security impact of the exposed endpoint:
-1. *Secret token exfiltration*: if the endpoint exposes API keys, signing tokens, or sensitive credentials, verify whether stealing these tokens enables full account takeover or unauthorized API access (`733017`).
-2. *Private data disclosure*: if the endpoint exposes user profiles, private account settings, or organizational data, document the scope of confidential information leakage (`1005374`, `1199527`, `1530581`).
-3. *Secondary action chaining*: evaluate whether credentials or tokens retrieved via CORS allow the tester to execute secondary state-changing operations where CSRF protections otherwise hinder direct cross-origin submission.
-Stop when the full impact chain from origin reflection to data exposure or account takeover is established.
+**Step 6 — Trace data sensitivity and establish the impact chain.** Evaluate the security impact of the exposed endpoint:
+1. *Secret token exfiltration*: if the endpoint exposes API keys, signing tokens, or credentials, verify whether stealing them enables account takeover or unauthorized API access (`733017`).
+2. *Private data disclosure*: if the endpoint exposes user profiles, private settings, or organizational data, document the confidential data leaked (`1005374`, `1199527`, `1530581`).
+3. *Secondary action chaining*: check whether tokens retrieved via CORS allow secondary state-changing actions where CSRF protections otherwise block direct submission.
+Expected outcome: a documented impact chain linking origin reflection to concrete data exposure or account takeover. Stop when the full impact chain is established.
 
 ## 6. How to prove it
 
@@ -104,20 +116,22 @@ The smallest evidence set that demonstrates a genuine, high-impact CORS misconfi
 
 ## 8. What the read reports teach, in one line each
 
-- 733017 — API token listing endpoints that dynamically reflect arbitrary origins with credentials enabled permit cross-origin key exfiltration resulting in full account takeover.
-- 1005374 — REST API GET endpoints that reflect untrusted client-supplied origins with credentials enabled expose sensitive account details to third-party domains.
-- 1771149 — login form POST handlers reflecting external domain origins alongside enabled credentials expose authentication workflows to cross-origin interception.
-- 470298 — JSON web service APIs that dynamically reflect arbitrary client origins while allowing credentials fail to enforce explicit domain allowlists.
-- 1530581 — appending REST API routes and injecting custom Origin headers reveals unvalidated origin reflection with credentials enabled.
-- 995144 — authenticated endpoints reflecting untrusted Origin headers in Access-Control-Allow-Origin allow third-party scripts to access private responses.
-- 1199527 — authenticated dashboard routes reflecting arbitrary origins with credentials enabled permit unauthorized third-party cross-origin data reads.
-- 859688 — WebSocket info and handshake endpoints echoing external origins with credentials enabled allow cross-origin extraction of connection tokens.
-- 954512 — analytics tracking endpoints reflecting arbitrary origins on OPTIONS preflight requests with credentials enabled expose tracking session parameters.
-- 591302 — cached REST API endpoints echoing Origin headers without keying the cache on Origin cause cross-origin responses to be cached for other clients.
-- 426147 — origin validation checking only for a substring match of the target domain allows attackers to bypass restrictions using lookalike registered domains.
-- 168574 — subdomain validation checking only that an Origin ends with the target domain without a leading dot permits bypass via unassociated domains.
-- 772744 — user-listing REST APIs with overly permissive CORS configurations permit external domains to enumerate account records via credentialed cross-origin requests.
-- 288912 — polling endpoints trusting arbitrary origins without an allowlist and omitting Vary: Origin risk poisoning shared HTTP caches.
+| Report ID | Severity | Variant | One-line lesson |
+|---|---|---|---|
+| `470298` | high | arbitrary origin reflection with credentials | JSON web service APIs that dynamically reflect arbitrary client origins while allowing credentials fail to enforce explicit domain allowlists. |
+| `733017` | high | arbitrary origin reflection with credentials | API token listing endpoints that dynamically reflect arbitrary origins with credentials enabled permit cross-origin key exfiltration resulting in full account takeover. |
+| `288912` | high | arbitrary origin trust without vary header | Polling endpoints trusting arbitrary origins without an allowlist and omitting `Vary: Origin` risk poisoning shared HTTP caches. |
+| `426147` | high | weak origin substring validation | Origin validation checking only for a substring match of the target domain allows attackers to bypass restrictions using lookalike registered domains. |
+| `995144` | medium | arbitrary origin reflection with credentials | Authenticated endpoints reflecting untrusted `Origin` headers in `Access-Control-Allow-Origin` allow third-party scripts to access private responses. |
+| `1005374` | medium | arbitrary origin reflection with credentials | REST API GET endpoints that reflect untrusted client-supplied origins with credentials enabled expose sensitive account details to third-party domains. |
+| `1530581` | medium | arbitrary origin reflection with credentials | Appending REST API routes and injecting custom `Origin` headers reveals unvalidated origin reflection with credentials enabled. |
+| `1771149` | medium | arbitrary origin reflection with credentials | Login form POST handlers reflecting external domain origins alongside enabled credentials expose authentication workflows to cross-origin interception. |
+| `1199527` | medium | credentialed arbitrary origin reflection | Authenticated dashboard routes reflecting arbitrary origins with credentials enabled permit unauthorized third-party cross-origin data reads. |
+| `772744` | medium | permissive CORS on user enumeration API | User-listing REST APIs with overly permissive CORS configurations permit external domains to enumerate account records via credentialed cross-origin requests. |
+| `591302` | medium | unkeyed origin header cache poisoning | Cached REST API endpoints echoing `Origin` headers without keying the cache on `Origin` cause cross-origin responses to be cached for other clients. |
+| `954512` | none | credentialed arbitrary origin reflection | Analytics tracking endpoints reflecting arbitrary origins on `OPTIONS` preflight requests with credentials enabled expose tracking session parameters. |
+| `859688` | n/a | credentialed arbitrary origin reflection | WebSocket info and handshake endpoints echoing external origins with credentials enabled allow cross-origin extraction of connection tokens. |
+| `168574` | n/a | suffix origin validation bypass | Subdomain validation checking only that an `Origin` ends with the target domain without a leading dot permits bypass via unassociated domains. |
 
 Full originals: https://hackerone.com/reports/<id> for each ID above.
 

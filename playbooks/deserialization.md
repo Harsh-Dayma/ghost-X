@@ -1,10 +1,14 @@
 # Insecure deserialization (deserialization) — testing playbook
 
 > Built for authorized testing only, from publicly disclosed HackerOne reports. Every claim traces to a report ID; open it for the full original write-up. Sources: classified/deserialization/ (61 reports; 61 largest read, 54 on-topic).
+>
+> **Corpus stats:** 61 reports in folder | 61 read | 54 on-topic (88.5%)
+> **Top variants:** `native object deserialization use-after-free` (3), `unsafe JSON class instantiation` (2), `unrestricted object unserialize sink` (2), `deserialization wakeup hook bypass` (2), `structured packet deserialization type confusion` (2)
+> **Top surfaces:** Native object deserialization & runtime memory management (20), Structured XML, WDDX, & XML-RPC packet parsers (14), Web UI upload handlers, async endpoints, & AMF/RPC middleware (7), Filesystem paths, stream wrappers (PHAR), & transient application sinks (6), JSON dynamic class instantiation, function parsers, & prototype manipulation (4)
 
 ## 1. What this test is trying to learn
 
-Whether any client-controlled or untrusted data — supplied via HTTP parameters, request bodies, file uploads, filesystem path arguments, headers, cookies, session storage, XML/RPC packets, or cross-task data pipelines — reaches an object deserialization routine or stream wrapper without strict type allowlisting, cryptographic verification, or safe parser restrictions. The end state you are ruling in or out:
+Whether any untrusted input — supplied via HTTP parameters, request bodies, file uploads, filesystem paths, headers, cookies, session stores, or RPC packets — reaches a deserialization routine or stream wrapper without strict type allowlisting or cryptographic verification. The end state you are ruling in or out:
 - Remote code execution (RCE) via Property-Oriented Programming (POP) gadget chains or dynamic object instantiation (`921288`, `1063039`, `838196`, `1174185`, `1189419`, `1842674`, `210741`);
 - Arbitrary file manipulation, deletion, or writing through deserialized file handlers and stream wrappers (`921288`, `838196`);
 - Out-of-band network interaction or remote class loading via deserialization endpoints (`728614`);
@@ -14,12 +18,12 @@ Whether any client-controlled or untrusted data — supplied via HTTP parameters
 
 ## 2. When to run it
 
-Worth concentrated effort on any application, API, microservice, or backend integration that handles serialized data formats, processes uploaded files, interacts with language-native serialization formats, or relies on complex data interchange protocols, especially when the target:
-- Exposes endpoints accepting PHP serialized strings (`O:`, `a:`), Java serialized objects, .NET binary/XML formatters, Python pickles, or Ruby Marshalling payloads (`185907`, `185909`, `512076`, `542670`, `728614`, `838196`, `1174185`, `2334460`);
-- Accepts user-controlled filesystem paths that reach stream-wrapper-aware PHP filesystem functions (e.g., `file_exists()`, `is_dir()`, `unlink()`, `include()`), allowing `phar://` stream wrapper deserialization (`921288`, `1063039`);
+Worth concentrated effort on any application, API, or backend integration that handles serialized formats, processes uploaded files, or relies on complex interchange protocols, especially when the target:
+- Exposes endpoints accepting PHP serialized strings (`O:`, `a:`), Java serialized objects, .NET binary/XML formatters, Python pickles, or Ruby Marshalling payloads (`185907`, `185909`, `512076`, `542670`, `728614`, `838196`, `1174185`, `2334460`); pair with [rce.md](rce.md) when gadget chains reach command execution;
+- Accepts user-controlled filesystem paths that reach stream-wrapper-aware PHP filesystem functions (e.g., `file_exists()`, `is_dir()`, `unlink()`, `include()`), allowing `phar://` stream wrapper deserialization (`921288`, `1063039`); see also [path-traversal.md](path-traversal.md) for path validation bypasses;
 - Exposes legacy or modern RPC endpoints, such as XML-RPC, WDDX, or AMF message brokers (`1189419`, `512076`, `542670`, `728614`, `195688`, `161198`);
-- Incorporates third-party UI components, file upload handlers, or administrative plugins (such as Telerik UI async upload or Nexus repository plugins) (`838196`, `1174185`, `917843`);
-- Uses JSON parsing libraries with dynamic class casting or polymorphic type loaders (e.g., `JSON.load` in Ruby, funcster/cryo in Node.js) (`1702859`, `2071554`, `350401`, `350418`);
+- Incorporates third-party UI components, file upload handlers, or administrative plugins (such as Telerik UI async upload or Nexus repository plugins) (`838196`, `1174185`, `917843`); check [access-control.md](access-control.md) if upload or config endpoints lack role checks;
+- Uses JSON parsing libraries with dynamic class casting or polymorphic type loaders (e.g., `JSON.load` in Ruby, funcster/cryo in Node.js) (`1702859`, `2071554`, `350401`, `350418`); see [prototype-pollution.md](prototype-pollution.md) for JavaScript prototype manipulation;
 - Stores unauthenticated user inputs into cached database transients or session stores that are later unserialized upon retrieval (`308489`, `159946`, `1842674`);
 - Manages cross-task or inter-process communication pipelines (such as Apache Airflow XComs) (`2334460`);
 - Runs on legacy or unpatched language runtime interpreters where native deserializers are vulnerable to memory corruption or lifecycle bugs (`175982`, `182474`, `198732`, `146233`, `152266`, `261335`, `261338`).
@@ -47,43 +51,50 @@ Note: In `deserialization_summary.md`, `native object deserialization use-after-
 | 5 | JSON dynamic class instantiation, function parsers, & prototype manipulation (4 reports) | Custom JSON type-casting setters, JSON schema decoders with class-instantiation hooks (`json_class`), function deserializers, and prototype pollution keys | 1702859, 2071554, 350401, 350418 |
 | 6 | Session serialization handlers & cross-task data exchange pipelines (3 reports) | Session serialization delimiters, disallowed session variable name skips, session re-parsing routines, and distributed workflow task-output serialization settings | 159946, 152267, 2334460 |
 
+### How hunters actually found these
+
+- **Tracing user-controlled paths and parameters into filesystem and `unserialize()` sinks**: Researchers audited dashboard controllers, plugin repositories, and XML-RPC handlers to trace storage or logging path inputs into `is_dir()` and `file_exists()` (`921288`, `1063039`), or request parameters into unguarded `unserialize()` calls (`185907`, `185909`, `542670`).
+- **Spotting asymmetric type or class checks in parsers and JSON loaders**: Hunters reviewed parser source code to find places where class allowlists were enforced during serialization but omitted during parsing (`1189419`), or where `JSON.load` replaced `JSON.parse` (`1702859`).
+- **Adapting known CVEs and public PoCs to exposed UI upload and AMF endpoints**: Hunters fingerprinted outdated async upload handlers (`838196`, `1174185`) and AMF message brokers (`728614`), adapting public exploits for server-appended `.tmp` suffixes (`838196`) or establishing negative baselines before sending serialized probes (`728614`).
+- **Auditing C runtime deserialization loops and upstream advisories**: Researchers inspected C-level `unserialize()`, WDDX, and session loops for unchecked `object_init_ex` returns (`195688`), skipped session variable names (`159946`), GC/destructor use-after-free bugs (`146233`, `152266`, `672245`), and upstream interpreter advisories (`161198`, `261335`).
+
 ## 5. Procedure
 
 **Step 1 — inventory serialization endpoints, exposed handlers, and middleware components.** Scan web applications, admin portals, and API endpoints for serialization technologies and third-party components. Inspect endpoints accepting binary formats (AMF message brokers at `/messagebroker/amf` in `728614`), legacy XML-RPC endpoints (`adxmlrpc.php`, `dxmlrpc.php`, or Ruby XML-RPC libraries in `512076`, `542670`, `1189419`), outdated UI upload handlers (such as Telerik `WebResource.axd?type=rau` in `838196`, `1174185`), repository plugin parsers (`917843`), and workflow coordination engines (`2334460`). Also check mobile client network traffic and local storage for serialized object exchange (`453791`). Stop when every exposed handler, RPC endpoint, and third-party UI component has a documented serialization profile.
 
 **Step 2 — probe filesystem path inputs for stream wrapper (PHAR) deserialization.** Audit every feature that accepts a filesystem path or filename string—especially administrative settings, storage location configuration forms (`921288`), and logging configuration controllers (`1063039`). Test whether user-supplied paths reach filesystem validation calls (such as `is_dir()`, `file_exists()`, `is_writable()`, or `file_get_contents()`). Supply paths with stream wrapper prefixes (such as `phar://`) referencing harmless or local archive structures. Verify whether handlers attempt to restrict schemes or rely merely on trailing file extensions (e.g. validating only that a path ends with `.log` as in `1063039` while passing the full wrapper path to filesystem functions). Stop when all path-accepting parameters enforce scheme allowlists or reject stream wrapper protocols.
 
-**Step 3 — test XML-RPC, WDDX, and structured packet parsers.** On interfaces processing XML-RPC or WDDX packets:
-1. *XML-RPC class resolution*: submit XML-RPC requests containing class marker attributes (such as the `___class___` key in `1189419`) while checking if marshaling configurations dynamically allocate arbitrary classes rather than enforcing module restrictions. Test RPC method arguments (such as parameter fields in `512076`, `542670`) to verify if string parameters flow directly into native `unserialize()` calls.
-2. *WDDX packet structure and element handling*: submit structured WDDX packets with varied data types (`<dateTime>`, `<binary>`, `<boolean>`, `<struct>`). Test whether the parser validates element initialization before merging properties (`195688`), safely handles malformed date/time strings (`283644`), checks return statuses on decoding routines (`161216`), and maintains pointer safety during element popping and tag closing (`161198`, `161217`, `170144`, `108683`, `114339`, `180908`).
+**Step 3 — test XML-RPC, WDDX, and structured packet parsers.** Submit structured XML-RPC and WDDX packets to verify whether class allowlists, pointer checks, and decoding error paths hold:
+1. *XML-RPC class resolution*: submit XML-RPC requests containing class marker attributes (such as `___class___` in `1189419`) to see if marshaling allocates arbitrary classes rather than enforcing module restrictions. Test RPC method parameters (`512076`, `542670`) to verify if strings flow into native `unserialize()` calls.
+2. *WDDX packet structure and element handling*: submit WDDX packets with varied data types (`<dateTime>`, `<binary>`, `<boolean>`, `<struct>`). Verify that the parser validates element initialization before merging properties (`195688`), handles malformed date/time strings (`283644`), checks decoding return statuses (`161216`), and preserves pointer safety on element popping (`161198`, `161217`, `170144`, `108683`, `114339`, `180908`).
 Stop when XML-RPC and WDDX parser validation, class allowlists, and error-handling routines are fully cataloged.
 
-**Step 4 — audit asynchronous file upload handlers and multi-stage deserialization chains.** For endpoints providing asynchronous file upload functionality paired with deserialization (such as `838196`, `1174185`):
-1. *Upload phase*: upload a test payload through the asynchronous handler. Observe server response metadata and directory storage behavior. Check whether the server appends temporary suffixes (such as `.tmp` as documented in `838196`) to uploaded files.
-2. *Deserialization phase*: test the secondary request that triggers deserialization against the uploaded file path. Adjust the target path to account for any server-appended extensions. Use non-destructive probes (such as a benign execution delay like `Sleep(10)` as in `838196`) to confirm code execution via response timing differentials without altering persistent system state.
+**Step 4 — audit asynchronous file upload handlers and multi-stage deserialization chains.** Test asynchronous upload endpoints paired with deserialization (such as `838196`, `1174185`) to confirm whether uploaded files can be reached and deserialized:
+1. *Upload phase*: upload a test payload through the asynchronous handler and observe server response metadata and storage behavior. Check whether the server appends temporary suffixes (such as `.tmp` in `838196`) to uploaded files.
+2. *Deserialization phase*: trigger deserialization against the uploaded file path, adjusting for any server-appended extensions. Use non-destructive probes (such as a benign `Sleep(10)` timing check as in `838196`) to confirm execution without altering system state.
 Stop when the upload-and-deserialization execution chain is validated or blocked by server-side controls.
 
-**Step 5 — audit AMF message brokers and binary RPC endpoints with out-of-band callbacks.** On endpoints handling binary messaging protocols (such as Flex/BlazeDS AMF endpoints in `728614`):
-1. *Establish baseline probe*: send an initial, unserialized request containing a unique out-of-band callback host to verify that the server does not generate false-positive network interactions simply by parsing strings in the POST body (`728614`).
-2. *Serialized probe*: send a structured serialized AMF message containing a reference to your controlled callback listener. Inspect callback logs to confirm whether the AMF parser deserializes the payload and initiates a remote class lookup or DNS query (`728614`).
+**Step 5 — audit AMF message brokers and binary RPC endpoints with out-of-band callbacks.** Probe binary messaging endpoints (such as Flex/BlazeDS AMF brokers in `728614`) to verify whether untrusted objects trigger remote lookups:
+1. *Establish baseline probe*: send an unserialized request containing a unique callback host to verify the server does not trigger false-positive network interactions from plain POST strings (`728614`).
+2. *Serialized probe*: send a serialized AMF message referencing your controlled callback listener. Inspect callback logs to confirm whether the parser deserializes the payload and initiates a remote class lookup or DNS query (`728614`).
 Stop when the AMF broker either blocks untrusted binary objects or triggers a verified out-of-band deserialization pingback.
 
-**Step 6 — test JSON parsers for unsafe type casting, function evaluation, and prototype manipulation.** In applications parsing JSON (such as Ruby on Rails services, Node.js applications, or custom caching layers):
-1. *Ruby JSON class creation*: test custom JSON value setters with hash payloads containing class metadata keys (such as `json_class` as in `1702859`, `2071554`). Check whether the backend relies on `JSON.load` instead of `JSON.parse`, allowing untrusted input to instantiate arbitrary Ruby classes (such as `Regexp` or core objects) via `json_create` hooks.
+**Step 6 — test JSON parsers for unsafe type casting, function evaluation, and prototype manipulation.** Probe JSON endpoints in Ruby on Rails, Node.js, or custom caching layers for unsafe object or function reconstruction:
+1. *Ruby JSON class creation*: test custom JSON value setters with hash payloads containing `json_class` (`1702859`, `2071554`). Check whether the backend uses `JSON.load` instead of `JSON.parse`, allowing untrusted input to instantiate arbitrary Ruby classes via `json_create` hooks.
 2. *JavaScript function deserialization*: inspect Node.js serialization modules (such as `funcster` in `350401`) to verify if serialized JSON structures evaluate or reconstruct executable function code.
 3. *Prototype manipulation*: test whether JSON deserializers allow modifying object prototypes via `__proto__` properties (`350418`).
 Stop when JSON parsers strictly enforce static schema decoding without dynamic class instantiation or prototype pollution.
 
-**Step 7 — audit session handlers, transient storage, and cross-task pipelines.**
-1. *Session deserialization delimiters*: test how session serialization engines (such as PHP's `php` and `php_binary` session handlers in `159946`) process unvalidated session variable names. Write serialized object syntax under restricted session keys and check whether the parser skips invalid variable names without discarding trailing content, leading to arbitrary session data injection or use-after-free states (`159946`, `152267`).
-2. *Database-backed transients*: inspect unauthenticated AJAX endpoints that cache user input into database transients or session stores (`308489`, `1842674`). Trace whether stored records are subsequently unserialized without class restrictions upon retrieval.
-3. *Cross-task data serialization*: in distributed task runners (such as Apache Airflow in `2334460`), audit cross-task communication mechanisms (such as XComs) to verify whether disabled pickling configurations (`enable_xcom_pickling=False`) are strictly enforced or can be bypassed by poisoned task outputs.
+**Step 7 — audit session handlers, transient storage, and cross-task pipelines.** Inspect how session engines, database transients, and distributed task runners isolate serialized data:
+1. *Session deserialization delimiters*: test how session engines (such as PHP's `php` and `php_binary` handlers in `159946`) handle unvalidated session variable names. Write serialized object syntax under restricted keys and check if the parser skips invalid names without discarding trailing content (`159946`, `152267`).
+2. *Database-backed transients*: inspect unauthenticated AJAX endpoints that cache user input into database transients or session stores (`308489`, `1842674`). Trace whether stored records are unserialized without class restrictions upon retrieval.
+3. *Cross-task data serialization*: in distributed task runners (such as Apache Airflow in `2334460`), audit cross-task communication (such as XComs) to verify whether disabled pickling (`enable_xcom_pickling=False`) is enforced or can be bypassed by poisoned task outputs.
 Stop when session storage boundaries, transient caching, and cross-task serialization settings are verified.
 
-**Step 8 — audit native deserializer memory lifecycle and garbage collector safety.** When conducting whitebox reviews or evaluating application security against specific runtime versions:
+**Step 8 — audit native deserializer memory lifecycle and garbage collector safety.** Review native runtime versions and whitebox deserializer code for memory corruption or hook-bypass flaws:
 1. *Runtime lifecycle checks*: inspect how native `unserialize()` implementations manage memory allocations, array sizes (`261335`), nested structures (`261336`), and type inspection (`261338`, `198733`).
-2. *Garbage collection and destructor interactions*: check whether garbage collector invocations during deserialization prematurely free memory referenced by active objects (`146233`, `152266`, `146235`, `672245`), or whether destructor execution corrupts memory states (`167931`, `180909`).
-3. *Wakeup hook enforcement*: verify whether the deserializer guarantees that `__wakeup()` methods are called on instantiated objects, and whether bypasses can cause type confusion or memory corruption (`159943`, `198723`).
+2. *Garbage collection and destructor interactions*: check whether garbage collector runs during deserialization prematurely free memory referenced by active objects (`146233`, `152266`, `146235`, `672245`), or whether destructors corrupt memory states (`167931`, `180909`).
+3. *Wakeup hook enforcement*: verify whether the deserializer guarantees that `__wakeup()` methods run on instantiated objects, and whether bypasses cause type confusion or memory corruption (`159943`, `198723`).
 Stop when native runtime deserialization routines, object lifecycles, and destructor safety mechanisms are documented.
 
 ## 6. How to prove it
@@ -108,14 +119,16 @@ Never execute destructive payloads, never delete arbitrary application files, an
 
 ## 8. What the read reports teach, in one line each
 
-- 921288 — filesystem validation functions like `is_dir()` trigger PHAR deserialization when user-controlled paths omit scheme restrictions.
-- 1189419 — XML-RPC parsers enforcing class limits during serialization can still allocate arbitrary classes during deserialization when marshalling is enabled.
-- 1063039 — verifying that a path ends with `.log` fails to prevent PHAR deserialization if stream-wrapper-aware filesystem checks process the path.
-- 838196 — server-appended temporary extensions must be factored into deserialization target paths when chaining upload vulnerabilities to RCE.
-- 728614 — sending an unserialized baseline request rules out false positives before verifying AMF deserialization via out-of-band DNS callbacks.
-- 1702859 — using `JSON.load` instead of `JSON.parse` permits untrusted input to instantiate arbitrary Ruby classes via `json_create` hooks.
-- 159946 — session deserializers that skip disallowed variable names without clearing remaining data enable arbitrary session data injection.
-- 195688 — missing return status validation on object initialization helpers in WDDX parsers leads to null pointer dereferences during property merging.
+| Report ID | Severity | Variant | One-line lesson |
+|---|---|---|---|
+| 728614 | critical | AMF endpoint unsafe object deserialization | Sending an unserialized baseline request rules out false positives before verifying AMF deserialization via out-of-band DNS callbacks. |
+| 838196 | critical | file upload chained object deserialization | Server-appended temporary extensions must be factored into deserialization target paths when chaining upload vulnerabilities to RCE. |
+| 921288 | high | filesystem path stream wrapper deserialization | Filesystem validation functions like `is_dir()` trigger PHAR deserialization when user-controlled paths omit scheme restrictions. |
+| 1189419 | high | unrestricted class instantiation via XMLRPC | XML-RPC parsers enforcing class limits during serialization can still allocate arbitrary classes during deserialization when marshalling is enabled. |
+| 1702859 | high | unsafe JSON class instantiation | Using `JSON.load` instead of `JSON.parse` permits untrusted input to instantiate arbitrary Ruby classes via `json_create` hooks. |
+| 195688 | medium | deserializer unchecked object init | Missing return status validation on object initialization helpers in WDDX parsers leads to null pointer dereferences during property merging. |
+| 1063039 | medium | logging path stream wrapper deserialization | Verifying that a path ends with `.log` fails to prevent PHAR deserialization if stream-wrapper-aware filesystem checks process the path. |
+| 159946 | n/a | session handler delimiter injection | Session deserializers that skip disallowed variable names without clearing remaining data enable arbitrary session data injection. |
 
 Full originals: https://hackerone.com/reports/<id> for each ID above.
 

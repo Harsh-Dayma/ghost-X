@@ -1,18 +1,31 @@
 # Cross-site request forgery (csrf) — testing playbook
 
-> Built for authorized testing only, from publicly disclosed HackerOne reports. Every claim traces to a report ID; open it for the full original write-up. Sources: classified/csrf/ (377 reports; 300 largest read, 188 on-topic).
+> Built for authorized testing only, from publicly disclosed HackerOne reports. Every claim traces to a report ID; open it for the full original write-up. Sources: `classified/csrf/` (377 reports in folder; 300 read; 188 on-topic, 62.7%).
+> **Stats:** Top 5 variants: `state-changing GET endpoint` (5), `missing anti-CSRF token validation` (3), `unprotected POST form submission` (3), `state-changing GET endpoint without token` (3), `GET endpoint missing CSRF token` (3). Top 5 surfaces: POST forms & account/admin/payment actions (71), state-changing GET endpoints (28), token validation/binding/rotation flaws (25), login/signup/session flows (12), JSON/GraphQL APIs & OAuth/OIDC flows (11 each).
 
 ## 1. What this test is trying to learn
 
-Whether any state-changing HTTP request, OAuth/OIDC callback, WebSocket handshake, or client-handled deep-link — triggered cross-site via an HTML form, image/navigation GET request, `text/plain` simple POST, method override, JSON/Content-Type downgrade, or mobile/desktop custom URL scheme — executes in an authenticated victim's browser or session without unguessable, session-bound anti-CSRF proof or strict `Origin`/`Referer`/CORS enforcement. The end state you are ruling in or out: forcing an authenticated victim (or logging a victim into an attacker-controlled session) to alter account credentials, 2FA/security settings, OAuth/third-party integrations, profile/payment/admin state, or chain into XSS, file deletion, or account takeover.
+This test checks whether any state-changing HTTP request, OAuth/OIDC callback, WebSocket handshake, or client-handled deep-link executes in an authenticated victim's session without unguessable, session-bound anti-CSRF proof or strict `Origin`/`Referer`/CORS enforcement.
+
+Trigger vectors include HTML forms, image/navigation GET requests, `text/plain` simple POSTs, method overrides, JSON/`Content-Type` downgrades, and mobile/desktop custom URL schemes. The end state you are ruling in or out: forcing an authenticated victim (or logging a victim into an attacker-controlled session) to alter credentials, 2FA, OAuth integrations, or profile/payment/admin state, or chain into XSS, file deletion, or account takeover.
 
 ## 2. When to run it
 
-Worth concentrated effort on every web application, authenticated portal, or client-integrated service that relies on browser-managed credentials (session cookies or cached HTTP authentication as in `195156`), especially when the target exposes: HTML forms or POST handlers for account, profile, password, 2FA, payment, cart, comment, or admin configuration changes (`2699029`, `155774`, `1208453`, `630146`); state-changing HTTP GET links for deletions, invitations, resets, logouts, or integration toggles (`45050`, `416978`, `282490`, `223333`); custom anti-CSRF token, double-submit cookie, or header middleware implementations (`2513333`, `732415`, `2041007`, `95555`); OAuth/OIDC login or third-party account-linking callbacks (`1727221`, `850022`, `1046630`, `233379`); JSON or GraphQL APIs using cookies alongside `SameSite=Lax` sibling subdomains or GET query support (`2326194`, `1122408`, `192131`); WebSocket endpoints (`931197`, `211283`); or mobile/desktop deep-links (`583987`, `1085336`, `1741430`). Skip CSRF testing only on stateless APIs authenticated strictly via explicit per-request `Authorization: Bearer` headers with zero cookie/HTTP-auth fallback and no browser deep-link or OAuth callback surface.
+Run this test on every web application, authenticated portal, or client-integrated service that relies on browser-managed credentials (session cookies or cached HTTP authentication as in `195156`). Concentrate effort when the target exposes:
+- HTML forms or POST handlers for account, profile, password, 2FA, payment, cart, comment, or admin configuration changes (`2699029`, `155774`, `1208453`, `630146`).
+- State-changing HTTP GET links for deletions, invitations, resets, logouts, or integration toggles (`45050`, `416978`, `282490`, `223333`).
+- Custom anti-CSRF tokens, double-submit cookies, or header middleware (`2513333`, `732415`, `2041007`, `95555`).
+- OAuth/OIDC login or third-party account-linking callbacks (`1727221`, `850022`, `1046630`, `233379`).
+- JSON or GraphQL APIs using cookies alongside `SameSite=Lax` sibling subdomains or GET query support (`2326194`, `1122408`, `192131`), WebSocket endpoints (`931197`, `211283`), or mobile/desktop deep-links (`583987`, `1085336`, `1741430`).
+
+Skip CSRF testing only on stateless APIs authenticated strictly via explicit `Authorization: Bearer` headers with zero cookie/HTTP-auth fallback and no browser deep-link or OAuth callback surface. Related chapters: [access-control.md](access-control.md), [auth-bypass.md](auth-bypass.md), [cors.md](cors.md), and [graphQL.md](graphQL.md).
 
 ## 3. What you need already
 
-An intercepting HTTP proxy (such as Burp Suite) to capture baseline requests, inspect anti-CSRF parameters, headers, `Set-Cookie` / `SameSite` flags, and `Origin`/`Referer` behavior (`2513333`, `2326194`, `2041007`); two isolated test accounts (Account A and Account B) to test cross-account token reuse, login CSRF, and OAuth state binding (`1092849`, `1727221`, `233379`, `2513333`); a local or controlled third-party test origin (and, when testing sibling-subdomain `SameSite=Lax` bypasses as in `2326194`, a sandboxed sibling subdomain or local hosts setup) to confirm real browser execution rather than CLI-only replay (`630146`); and mobile/desktop client manifests or local test environments where deep-links or security middleware are in scope (`583987`, `2041007`, `1353103`).
+- **Intercepting HTTP proxy** (such as Burp Suite) to capture baseline requests and inspect anti-CSRF parameters, headers, `Set-Cookie`/`SameSite` flags, and `Origin`/`Referer` behavior (`2513333`, `2326194`, `2041007`).
+- **Two isolated test accounts** (Account A and Account B) to test cross-account token reuse, login CSRF, and OAuth state binding (`1092849`, `1727221`, `233379`, `2513333`).
+- **Controlled third-party test origin** (plus a sandboxed sibling subdomain or local hosts setup for `SameSite=Lax` bypasses like `2326194`) to confirm real browser execution rather than CLI-only replay (`630146`).
+- **Mobile/desktop client manifests or local test environments** when deep-links or security middleware are in scope (`583987`, `2041007`, `1353103`).
 
 ## 4. Where to look — surfaces ranked by how often the corpus supports them
 
@@ -30,39 +43,46 @@ Note: In `csrf_summary.md`, five raw variant labels reach `>= 3` on-topic report
 | 8 | File upload, image, attachment, & content/CSV import endpoints (5 reports) | Multipart/form uploads (photos, attachments), content importers, and CSV transaction import handlers tested with CSRF tokens/headers/cookies stripped | 1637761, 99857, 401483, 534908, 867473 |
 | 9 | Mobile / desktop deep-links & window navigation handlers (5 reports) | Android/mobile custom URL scheme deeplinks, no-prompt query parameters, desktop deep-link URI handlers, and window navigation triggers executing state changes without user confirmation | 1741430, 583987, 1085336, 805073, 301919 |
 
+### How hunters actually found these
+
+- **Proxy-intercepting routine UI flows and stripping tokens/headers:** Researchers walked through account deactivation (`1121990`), settings (`115158`), 2FA enrollment (`155774`), donation updates (`1049360`), photo uploads (`99857`), and comment/registration forms (`1090838`, `198470`), then removed the anti-CSRF parameter/header/cookie or set it to null (`208734`) and replayed the request from a standalone HTML page.
+- **Tracing two-account OAuth and double-submit flows:** Researchers created two sandbox accounts to trace third-party OAuth2 authorization (`1727221`), test cross-account reuse of double-submit cookies and form tokens (`2513333`), and check whether tokens rotate across login/logout (`362033`).
+- **Probing parser, extension, and header edge cases:** Researchers appended format extensions to OAuth2 POST paths (`850022`), tested non-standard `Referer` domain characters (`975983`) and WebSocket `Origin` special characters (`931197`), exploited non-standard cookie delimiters (`26647`), and tested sibling-subdomain `SameSite=Lax` bypasses (`2326194`).
+- **Auditing non-obvious, hidden, or legacy surfaces:** Researchers reviewed local API documentation (`236349`), development-only mail-preview delete routes (`1353103`), prior desktop deep-link patches (`1741430`), hidden e-commerce gift-certificate handlers (`206319`), 404 token leaks paired with permissive Flash cross-domain policies (`136481`), and post-dismissal trial popup endpoints (`334139`).
+
 ## 5. Procedure
 
-**Step 1 — inventory every state-changing request and classify its CSRF defense.** Walk through every authenticated workflow — profile/email/password/2FA updates, account deletion, security questions, admin/plugin settings, team invitations, payments, comments, uploads, and logouts (`155774`, `1208453`, `630146`, `99857`, `905831`) — while capturing HTTP traffic in your proxy. Record for each request: HTTP method, `Content-Type`, presence of anti-CSRF form parameters or custom headers, double-submit cookies, `Origin`/`Referer` enforcement, and session cookie `SameSite` attributes (`2326194`, `2041007`). Also check non-obvious surfaces such as local HTTP APIs (`236349`), HTTP-authentication endpoints (`195156`), and development-only routes (`1353103`). Stop once every state-changing action in scope has its defense mechanism cataloged.
+**Step 1 — inventory every state-changing request and classify its CSRF defense.** Walk through every authenticated workflow — profile/email/password/2FA updates, account deletion, security questions, admin/plugin settings, team invitations, payments, comments, uploads, and logouts (`155774`, `1208453`, `630146`, `99857`, `905831`) — while capturing traffic in your proxy. Record each request's HTTP method, `Content-Type`, anti-CSRF parameters or headers, double-submit cookies, `Origin`/`Referer` checks, and `SameSite` cookie flags (`2326194`, `2041007`). Also check local HTTP APIs (`236349`), HTTP-auth endpoints (`195156`), and dev-only routes (`1353103`) so every state-changing endpoint has a documented defense verdict. Stop once every state-changing action in scope has its defense mechanism cataloged.
 
-**Step 2 — flag all state-changing HTTP GET endpoints immediately.** Inspect proxy history for any GET request (including query parameters, activation/confirmation links, and dashboard or integration URLs) that alters server state: deleting messages, albums, or contacts (`45050`, `2697588`, `709537`), inviting or removing users (`323975`, `282490`, `360834`), disconnecting social accounts or resetting API keys (`114127`, `223333`), altering integration/workflow/thumbnail state (`174328`, `2294709`, `416682`), initiating domain transfers (`416978`), or forcing follow/logout actions (`1964211`, `244778`). Verify in a fresh authenticated browser tab or cross-origin test page (`282490`, `416978`, `45050`) whether loading the URL executes the change without prompting. Stop when all GET routes are verified read-only or protected.
+**Step 2 — flag all state-changing HTTP GET endpoints immediately.** Inspect proxy history for any GET request (including query parameters, confirmation links, and integration URLs) that alters server state: deleting messages/albums/contacts (`45050`, `2697588`, `709537`), inviting or removing users (`323975`, `282490`, `360834`), resetting API keys (`114127`, `223333`), altering workflow/thumbnail state (`174328`, `2294709`, `416682`), initiating domain transfers (`416978`), or forcing follow/logout actions (`1964211`, `244778`). Load each candidate URL in a fresh authenticated browser tab or cross-origin test page (`282490`, `416978`, `45050`) to confirm whether the action executes without prompting. Stop when all GET routes are verified read-only or protected.
 
-**Step 3 — test unprotected POST forms and token-omission / empty-value edge cases.** On POST actions — especially isolated controllers that may have skipped global protections (`273998`) — replay the request with:
+**Step 3 — test unprotected POST forms and token-omission / empty-value edge cases.** Replay every POST action — especially isolated controllers that may have skipped global protections (`273998`) — with:
 1. The anti-CSRF token parameter or header completely removed (`155774`, `273998`, `99857`, `1049360`, `229405`).
 2. An empty or null token value (`208734`, `1003468`).
 3. Empty vs. omitted `Authorization` headers on middleware-protected endpoints (`2041007`).
 4. HTTP method switching: re-submit protected POST actions (and GraphQL mutations) as HTTP GET requests (`103351`, `229405`, `1122408`).
 5. Path-extension or method-override tampering: strip or add format suffixes (`.json`, etc.) on routes (`95555`, `850022`) or supply form method-override fields (`1353103`, `195156`).
-Stop once every POST and middleware-protected route rejects omitted, empty, method-switched, and path-variant requests.
+Confirm whether the server accepts or rejects each modified request. Stop once every POST and middleware-protected route rejects omitted, empty, method-switched, and path-variant requests.
 
-**Step 4 — test CSRF token binding, rotation, predictability, and cookie/Referer controls.** Where tokens or origin checks *are* enforced, test whether the validation is actually tied to the victim's current session:
-1. *Cross-account and double-submit binding*: swap a valid CSRF token from Account A into Account B's request (`1092849`, `1066083`, `182487`, `315524`); for double-submit cookies, test setting both the cookie and form parameter to Account A's token (`2513333`) or using non-standard cookie delimiters where a parameter reflects into a cookie (`26647`).
-2. *Login/logout rotation and fixation*: record the anti-CSRF token before login, log out, log in as Account B in the same browser, and test whether the old token remains valid (`308394`, `362033`, `361400`).
-3. *Masking/leakage*: inspect masked global tokens (e.g., page meta tags) to check whether XOR unmasking reveals a reusable session secret (`732415`), and check whether tokens leak on error/404 pages or via permissive cross-domain Flash policies (`136481`).
+**Step 4 — test CSRF token binding, rotation, predictability, and cookie/Referer controls.** Test whether enforced tokens or origin checks are actually tied to the victim's current session:
+1. *Cross-account and double-submit binding*: swap a valid CSRF token from Account A into Account B's request (`1092849`, `1066083`, `182487`, `315524`); for double-submit cookies, set both the cookie and form parameter to Account A's token (`2513333`) or test non-standard cookie delimiters (`26647`).
+2. *Login/logout rotation and fixation*: record the anti-CSRF token before login, log out, log in as Account B in the same browser, and check whether the old token remains valid (`308394`, `362033`, `361400`).
+3. *Masking/leakage*: inspect masked global tokens (e.g., page meta tags) to check if XOR unmasking reveals a reusable session secret (`732415`), and check error/404 pages or cross-domain Flash policies for token leaks (`136481`).
 4. *Origin/Referer checks*: test missing `Referer`, substring/regex bypasses (`975983`, `240098`), or WebSocket `Origin` header validation with special characters (`931197`, `211283`, `178990`).
-Stop when every token is proven session-bound, rotated on auth transitions, and protected against origin/cookie bypasses.
+Confirm that cross-account, pre-auth, or unmasked tokens and forged origins are rejected. Stop when every token is proven session-bound, rotated on auth transitions, and protected against origin/cookie bypasses.
 
-**Step 5 — test JSON, GraphQL, and `SameSite=Lax` API surfaces for simple-request downgrades.** Do not assume a JSON `Content-Type` or `SameSite=Lax` cookie prevents CSRF (`192131`, `2326194`). Test:
-1. Submitting form-urlencoded or `text/plain` simple POST bodies to JSON endpoints — check whether the backend ignores `Content-Type` or parses form payloads as JSON (`192131`, `1049360`, `1624421`, `593893`).
-2. Checking whether HTTP 307 redirects or plugin redirects bypass preflight checks (`449478`, `251918`, `766205`).
-3. Evaluating sibling-subdomain exposure when cookies use `SameSite=Lax` without CSRF tokens: check whether any sibling subdomain can issue a credentialed `text/plain` or form POST (`2326194`), because sibling subdomains are same-site under `SameSite` rules.
-Stop once API endpoints enforce anti-CSRF tokens or strict `Content-Type` + CORS preflight checks.
+**Step 5 — test JSON, GraphQL, and `SameSite=Lax` API surfaces for simple-request downgrades.** Probe JSON, GraphQL, and `SameSite=Lax` endpoints for simple-request downgrades instead of assuming `Content-Type` or `SameSite` blocks CSRF (`192131`, `2326194`):
+1. Submit form-urlencoded or `text/plain` simple POST bodies to JSON endpoints — verify whether the backend ignores `Content-Type` or parses form payloads as JSON (`192131`, `1049360`, `1624421`, `593893`).
+2. Check whether HTTP 307 redirects or plugin redirects bypass preflight checks (`449478`, `251918`, `766205`).
+3. Evaluate sibling-subdomain exposure when cookies use `SameSite=Lax` without CSRF tokens: verify whether any sibling subdomain can issue a credentialed `text/plain` or form POST (`2326194`), because sibling subdomains are same-site.
+Stop once API endpoints enforce anti-CSRF tokens or strict `Content-Type` and CORS preflight checks.
 
 **Step 6 — audit login, signup, and OAuth/OIDC authorization and linking flows.** Test authentication and federation flows with two accounts (`1727221`, `233379`, `211477`):
 1. *Login and signup CSRF*: test whether login (`339352`, `283482`, `221043`), signup (`178831`, `994504`), `Set-Cookie` reflection endpoints (`293016`), or passwordless confirmation links (`229528`) silently switch an unsuspecting browser into an attacker's session, and check whether login CSRF chains with OAuth redirects (`211477`).
-2. *OAuth/OIDC authorization and linking*: inspect the authorization POST endpoint for missing anti-CSRF/Origin validation (`215381`, `850022`) and test `state` on the callback (`1727221`, `233379`, `117195`, `807924`): intercept and drop the callback containing an unconsumed code as Account A, then visit the callback as Account B — also testing trailing null bytes (`1046630`) and OIDC state oracles (`1878381`).
-Stop once login, signup, OAuth authorization, and OAuth/social linking enforce session-bound state verification.
+2. *OAuth/OIDC authorization and linking*: inspect the authorization POST endpoint for missing anti-CSRF/Origin validation (`215381`, `850022`) and test `state` on the callback (`1727221`, `233379`, `117195`, `807924`): drop the callback containing an unconsumed code as Account A, then visit it as Account B — also testing trailing null bytes (`1046630`) and OIDC state oracles (`1878381`).
+Verify that cross-account callbacks and unauthenticated session switches are blocked. Stop once login, signup, OAuth authorization, and OAuth/social linking enforce session-bound state verification.
 
-**Step 7 — test mobile/desktop deep-links and chain multi-step impact.** When mobile or desktop clients are in scope, inspect app manifests and URI handlers for custom schemes (`583987`, `1741430`, `1085336`, `805073`). Test invoking state-changing deep-links from a mobile/desktop browser — including no-prompt query flags (`1085336`) — to verify whether actions execute without user confirmation. Finally, before reporting any low-impact CSRF, check for high-impact chains across your test accounts: multi-step sequences (`233099`, `1208453`), reflected POST XSS (`1183241`), 2FA enrollment bypass (`155774`), OAuth token theft (`211477`, `850022`, `1046630`), or profile/email/password takeover (`2699029`, `2712857`, `308394`). Stop when every confirmed finding's end-to-end impact is established on test accounts.
+**Step 7 — test mobile/desktop deep-links and chain multi-step impact.** Inspect mobile or desktop app manifests and URI handlers for custom schemes (`583987`, `1741430`, `1085336`, `805073`). Invoke state-changing deep-links from a browser — including no-prompt query flags (`1085336`) — to verify whether actions execute without user confirmation. Before reporting a low-impact CSRF, check for high-impact chains on test accounts: multi-step sequences (`233099`, `1208453`), reflected POST XSS (`1183241`), 2FA enrollment bypass (`155774`), OAuth token theft (`211477`, `850022`, `1046630`), or profile/email/password takeover (`2699029`, `2712857`, `308394`). Stop when every confirmed finding's end-to-end impact is established on test accounts.
 
 ## 6. How to prove it
 
@@ -80,42 +100,44 @@ Assemble a minimal, browser-verified proof against your own test accounts only:
 
 ## 8. What the read reports teach, in one line each
 
-- 1727221 — tracing OAuth2 integration authorization across two sandbox accounts uncovers weak session-to-state CSRF token binding that links victim provider accounts to the attacker.
-- 211477 — chaining unvalidated login CSRF with permissive OAuth redirect matching and external onboarding images leaks third-party OAuth access tokens.
-- 334139 — testing a trial subscription endpoint from a third-party HTML form after dismissing the UI popup confirms missing anti-CSRF and origin checks.
-- 155774 — manually omitting the anti-CSRF parameter on a 2FA mobile enrollment POST request bypasses 2FA by enrolling an attacker phone number.
-- 1353103 — sending a cross-origin simple POST with a method override and encoded path traversal against an unprotected dev route deletes local files without CORS preflight.
-- 2513333 — pairing a valid CSRF cookie from one account with an identical form parameter defeats unbound double-submit cookie validation across accounts.
-- 850022 — appending a format suffix to an OAuth2 authorization POST path bypasses authenticity token validation and steals authorization codes.
-- 2326194 — issuing a credentialed `text/plain` simple POST from a compromised sibling subdomain bypasses `SameSite=Lax` on tokenless cluster-sync APIs.
-- 293016 — reflecting an arbitrary session identifier parameter into `Set-Cookie` on an unprotected API endpoint enables login CSRF.
-- 215381 — triggering an unauthenticated-origin POST to an OAuth authorization endpoint lacking CSRF/Origin checks yields authorization codes for attacker clients.
-- 229528 — sending a passwordless registration confirmation link automatically logs victims into an attacker-controlled account for subsequent spying.
-- 1183241 — missing anti-CSRF protection on a form POST endpoint turns an unsanitized reflected parameter into cross-site reflected POST XSS.
-- 273998 — comparing POST endpoints with the CSRF parameter removed catches individual controllers that omitted the global token check.
-- 195156 — form-encoded cross-origin submissions against APIs relying on browser-cached HTTP Authentication credentials bypass missing CSRF tokens.
-- 45050 — sequential message IDs on an unprotected GET deletion endpoint let embedded cross-origin image requests delete private messages.
-- 732415 — XOR-unmasking a global authenticity token from a page meta tag recovers the session secret used to forge per-form HMAC CSRF tokens.
-- 416978 — rewriting an email confirmation redirect revealed a GET domain-transfer initiation endpoint lacking CSRF checks or confirmation.
-- 192131 — crafting form payloads that accommodate server JSON parsing bypasses missing CSRF tokens on JSON account-deletion endpoints.
-- 381237 — inspecting chat moderation actions exposes an unprotected mute/ban POST endpoint allowing cross-site moderation changes.
-- 583987 — checking Android manifest custom URL schemes reveals mobile deeplinks that trigger follow actions from a browser without confirmation.
-- 95555 — stripping the `.json` file extension from a poll-voting POST route bypasses path-bound anti-CSRF token validation.
-- 2697588 — intercepting album deletion reveals an unprotected GET endpoint triggerable via cross-site links or requests.
-- 1122408 — submitting GraphQL mutations over HTTP GET bypasses the anti-CSRF header check enforced only on POST requests.
-- 233099 — chaining two sequential hidden POST forms in a newly opened window completes multi-step lost-card deactivation without CSRF tokens.
-- 1046630 — appending a trailing null byte to the OAuth `state` parameter bypasses callback validation for one-click account-linking takeover.
-- 230837 — missing CSRF checks on photo like/unlike POST handlers allow automated cross-site reaction manipulation.
-- 2041007 — auditing security middleware source reveals that an empty-string `Authorization` header skips anti-CSRF token enforcement on admin user creation.
-- 766205 — using a Flash component and HTTP 307 redirect preserves a JSON `Content-Type` header to defeat header-only API CSRF defenses.
-- 308394 — testing token rotation across login/logout catches static browser CSRF tokens that remain fixed across shared-computer sessions.
-- 1085336 — changing the type parameter on lens-unlocking GET URLs and mobile deeplinks suppresses confirmation prompts without CSRF checks.
-- 1208453 — chaining unvalidated security-question and password-reset POST handlers enables two-stage cross-site account takeover.
-- 1092849 — capturing a valid CSRF token from an attacker account and replaying it in a victim form confirms tokens are syntax-checked without session binding.
-- 233379 — dropping an attacker OAuth callback redirect and sending the unconsumed callback URL to a victim exploits missing `state` validation for login CSRF.
-- 416682 — inspecting video thumbnail updates uncovers a state-changing GET endpoint lacking anti-CSRF validation.
-- 282490 — replaying an admin team-invitation removal URL in a separate tab confirms state-changing deletion over unprotected GET.
-- 229405 — omitting the CSRF token or calling watch/unwatch endpoints via GET succeeds despite the UI sending a token on POST.
+| Report ID | Severity | Variant | One-line lesson |
+|---|---|---|---|
+| 416978 | high | GET endpoint missing CSRF protection | Rewriting an email confirmation redirect revealed a GET domain-transfer initiation endpoint lacking CSRF checks or confirmation. |
+| 45050 | high | GET state-changing message deletion | Sequential message IDs on an unprotected GET deletion endpoint let embedded cross-origin image requests delete private messages. |
+| 1122408 | high | GraphQL mutation via GET bypass | Submitting GraphQL mutations over HTTP GET bypasses the anti-CSRF header check enforced only on POST requests. |
+| 1727221 | high | OAuth state CSRF validation flaw | Tracing OAuth2 integration authorization across two sandbox accounts uncovers weak session-to-state CSRF token binding that links victim provider accounts to the attacker. |
+| 850022 | high | OAuth2 format-suffix CSRF bypass | Appending a format suffix to an OAuth2 authorization POST path bypasses authenticity token validation and steals authorization codes. |
+| 293016 | high | login CSRF via session cookie | Reflecting an arbitrary session identifier parameter into `Set-Cookie` on an unprotected API endpoint enables login CSRF. |
+| 2041007 | high | missing CSRF token middleware check | Auditing security middleware source reveals that an empty-string `Authorization` header skips anti-CSRF token enforcement on admin user creation. |
+| 2326194 | high | sibling subdomain API CSRF | Issuing a credentialed `text/plain` simple POST from a compromised sibling subdomain bypasses `SameSite=Lax` on tokenless cluster-sync APIs. |
+| 1183241 | medium | CSRF enabling reflected POST XSS | Missing anti-CSRF protection on a form POST endpoint turns an unsanitized reflected parameter into cross-site reflected POST XSS. |
+| 308394 | medium | CSRF token fixation across logins | Testing token rotation across login/logout catches static browser CSRF tokens that remain fixed across shared-computer sessions. |
+| 766205 | medium | JSON Content-Type CSRF via redirect | Using a Flash component and HTTP 307 redirect preserves a JSON `Content-Type` header to defeat header-only API CSRF defenses. |
+| 192131 | medium | JSON endpoint form-submission CSRF | Crafting form payloads that accommodate server JSON parsing bypasses missing CSRF tokens on JSON account-deletion endpoints. |
+| 1046630 | medium | OAuth state null-byte validation bypass | Appending a trailing null byte to the OAuth `state` parameter bypasses callback validation for one-click account-linking takeover. |
+| 230837 | medium | POST CSRF on reaction endpoint | Missing CSRF checks on photo like/unlike POST handlers allow automated cross-site reaction manipulation. |
+| 229528 | medium | login CSRF via confirmation link | Sending a passwordless registration confirmation link automatically logs victims into an attacker-controlled account for subsequent spying. |
+| 1208453 | medium | multi-stage unvalidated CSRF token | Chaining unvalidated security-question and password-reset POST handlers enables two-stage cross-site account takeover. |
+| 233099 | medium | multi-step POST card deactivation | Chaining two sequential hidden POST forms in a newly opened window completes multi-step lost-card deactivation without CSRF tokens. |
+| 732415 | medium | reversible masked CSRF token forgery | XOR-unmasking a global authenticity token from a page meta tag recovers the session secret used to forge per-form HMAC CSRF tokens. |
+| 1353103 | medium | simple-request CSRF with path traversal | Sending a cross-origin simple POST with a method override and encoded path traversal against an unprotected dev route deletes local files without CORS preflight. |
+| 282490 | medium | state-changing GET endpoint without token | Replaying an admin team-invitation removal URL in a separate tab confirms state-changing deletion over unprotected GET. |
+| 2697588 | medium | unprotected GET state-changing deletion | Intercepting album deletion reveals an unprotected GET endpoint triggerable via cross-site links or requests. |
+| 233379 | medium | unvalidated OAuth state parameter | Dropping an attacker OAuth callback redirect and sending the unconsumed callback URL to a victim exploits missing `state` validation for login CSRF. |
+| 381237 | low | POST endpoint missing CSRF token | Inspecting chat moderation actions exposes an unprotected mute/ban POST endpoint allowing cross-site moderation changes. |
+| 1085336 | low | deeplink state-changing GET CSRF | Changing the type parameter on lens-unlocking GET URLs and mobile deeplinks suppresses confirmation prompts without CSRF checks. |
+| 583987 | low | mobile deeplink action missing confirmation | Checking Android manifest custom URL schemes reveals mobile deeplinks that trigger follow actions from a browser without confirmation. |
+| 229405 | low | optional csrf token validation bypass | Omitting the CSRF token or calling watch/unwatch endpoints via GET succeeds despite the UI sending a token on POST. |
+| 416682 | low | state-changing GET endpoint | Inspecting video thumbnail updates uncovers a state-changing GET endpoint lacking anti-CSRF validation. |
+| 1092849 | low | unbound CSRF token reuse | Capturing a valid CSRF token from an attacker account and replaying it in a victim form confirms tokens are syntax-checked without session binding. |
+| 2513333 | low | unbound double-submit CSRF token bypass | Pairing a valid CSRF cookie from one account with an identical form parameter defeats unbound double-submit cookie validation across accounts. |
+| 195156 | n/a | HTTP auth form submission bypass | Form-encoded cross-origin submissions against APIs relying on browser-cached HTTP Authentication credentials bypass missing CSRF tokens. |
+| 211477 | n/a | login CSRF with OAuth redirect | Chaining unvalidated login CSRF with permissive OAuth redirect matching and external onboarding images leaks third-party OAuth access tokens. |
+| 215381 | n/a | missing OAuth authorization CSRF check | Triggering an unauthenticated-origin POST to an OAuth authorization endpoint lacking CSRF/Origin checks yields authorization codes for attacker clients. |
+| 273998 | n/a | omitted endpoint CSRF token check | Comparing POST endpoints with the CSRF parameter removed catches individual controllers that omitted the global token check. |
+| 95555 | n/a | path extension CSRF check bypass | Stripping the `.json` file extension from a poll-voting POST route bypasses path-bound anti-CSRF token validation. |
+| 334139 | n/a | subscription endpoint missing CSRF protection | Testing a trial subscription endpoint from a third-party HTML form after dismissing the UI popup confirms missing anti-CSRF and origin checks. |
+| 155774 | n/a | unvalidated CSRF token on 2FA | Manually omitting the anti-CSRF parameter on a 2FA mobile enrollment POST request bypasses 2FA by enrolling an attacker phone number. |
 
 Full originals: https://hackerone.com/reports/<id> for each ID above.
 

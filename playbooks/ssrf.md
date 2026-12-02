@@ -1,14 +1,18 @@
 # Server-side request forgery (ssrf) — testing playbook
 
-> Built for authorized testing only, from publicly disclosed HackerOne reports. Every claim traces to a report ID; open it for the full original write-up. Sources: classified/ssrf/ (224 reports; 224 largest read, 203 on-topic).
+> Built for authorized testing only, from publicly disclosed HackerOne reports. Every claim traces to a report ID; open it for the full original write-up.
+>
+> **Corpus stats:** `classified/ssrf/` — 224 reports in folder, 224 read (100%), 203 on-topic (90.6%). **Top variants (2 reports each):** `IPv4-mapped IPv6 address filter bypass`, `IPv4 encoding DNS resolver bypass`, `image proxy host parameter fetch`, `Proxy routing cookie header SSRF`, `full-read server-side request forgery`. **Top surfaces:** Remote fetchers & image/avatar proxies (46), Webhooks/integrations & OAuth/SAML configs (34), SSRF filter/IP/DNS/redirect bypasses (33), Query/REST/GraphQL URL-fetching endpoints (32), Document/PDF/SVG/rendering pipelines (15).
 
 ## 1. What this test is trying to learn
 
-Whether any attacker-controlled URL, hostname, IP literal, HTTP header, routing cookie, uploaded document/media reference, or protocol configuration parameter causes the server — or a backend worker, proxy, headless renderer, or repository/import service — to initiate an outbound network connection to an unintended internal, loopback, link-local cloud metadata, or arbitrary external destination. The end state you are ruling in or out: server-initiated requests crossing internal network, service-port, cloud-metadata, or authenticated-egress trust boundaries.
+Determine whether any attacker-controlled URL, hostname, IP literal, HTTP header, routing cookie, uploaded document/media reference, or protocol configuration causes the server — or a backend worker, proxy, headless renderer, or import service — to initiate an outbound network connection to an unintended destination. The end state you are ruling in or out: server-initiated requests crossing internal network, service-port, cloud-metadata, or authenticated-egress trust boundaries.
 
 ## 2. When to run it
 
-Worth concentrated effort whenever the target fetches, previews, validates, proxies, imports, or renders remote resources, including: image, avatar, icon, and media URL uploaders or proxies (`1691501`, `878779`, `204513`); link-card, chat-preview, oEmbed, and social-plugin fetchers (`178184`, `879803`, `1220688`); webhooks, notification/mail/integration settings, and connection testers (`299473`, `1628102`, `446593`, `850114`); project, repository, SAML, and document importers (`826361`, `855276`, `324005`, `191216`); PDF, SVG, Markdown, and headless screenshot renderers (`1115139`, `223203`, `228377`, `1067443`); reverse-proxy routing headers and cookies (`429617`, `727330`, `1119224`); and legacy XML-RPC or FTP/SMB-capable integrations (`406387`, `1145454`, `2585385`). Skip deep SSRF testing only on purely static sites or offline endpoints that make no server-initiated outbound connections.
+Run concentrated SSRF testing whenever the target fetches, previews, validates, proxies, imports, or renders remote resources. High-yield features include: image, avatar, icon, and media URL uploaders or proxies (`1691501`, `878779`, `204513`); link-card, chat-preview, oEmbed, and social-plugin fetchers (`178184`, `879803`, `1220688`); webhooks, notification/mail/integration settings, and connection testers (`299473`, `1628102`, `446593`, `850114`); project, repository, SAML, and document importers (`826361`, `855276`, `324005`, `191216`); PDF, SVG, Markdown, and headless screenshot renderers (`1115139`, `223203`, `228377`, `1067443`); reverse-proxy routing headers and cookies (`429617`, `727330`, `1119224`); and legacy XML-RPC or FTP/SMB-capable integrations (`406387`, `1145454`, `2585385`). Skip deep SSRF testing only on purely static sites or offline endpoints that make no server-initiated outbound connections.
+
+Related playbooks: pair URL-scheme and UNC/local-file probes with [path-traversal.md](path-traversal.md), redirect-chain bypasses with [open-redirect.md](open-redirect.md), and internal service or config-injection chains with [rce.md](rce.md).
 
 ## 3. What you need already
 
@@ -29,28 +33,36 @@ Note: In `ssrf_summary.md`, all 195 distinct raw variant labels individually hav
 | 7 | Reverse proxies, Host/Forwarded-Host headers, rewrite rules, & routing cookies (11 reports) | `Host` and `X-Forwarded-Host` headers on API/OAuth/file routes, client-supplied backend-routing cookies on unauthenticated endpoints, absolute-URI HTTP request lines on port 80, autodiscover routing parameters, and URL rewrite proxy substitutions | 1119224, 1119228, 398799, 727330, 429617, 207477, 310036, 2696271, 1719719, 2585374, 2612028 |
 | 8 | Project, repository, & document importers (10 reports) | Repository import-by-URL workflows, git/subversion protocol handlers, project export/import archive metadata attributes, importer config-flag interpolation, third-party attachment importers, and document import URL inputs | 826361, 855276, 191216, 709951, 215105, 1092230, 135937, 359288, 441090, 1409727 |
 
+### How hunters actually found these
+
+- **Probing account-level fetchers, integration testers, and debug logs with collaborator URLs:** Researchers routinely register a test account and point profile picture downloaders (`1691501`), integration configuration testers with downloadable HTTP debug logs (`1628102`), webhook settings (`2301565`, `299473`), mail/Sieve host fields (`1736390`, `1741525`), and authenticated URL query parameters (`1241149`, `514224`) at an out-of-band listener.
+- **Auditing open-source fetchers, URL validators, and prior SSRF fix commits:** Reading source code and past patch PRs uncovered separate DNS lookups between validation and fetch (`541169`), missing redirect policies in HTTP clients (`809248`, `204513`), uncovered IP ranges (`925527`), config-flag injection in repository importers (`855276`), unstripped remote-attachment attributes on import (`826361`), and `Host`-header routing helpers (`398799`).
+- **Re-testing upload and preview surfaces for parser or normalization regressions:** Hunters re-test patched image uploaders with SVG bodies (`223203`), Markdown composers with 302 redirects (`228377`), avatar proxies with double URL-encoding and redirects (`878779`), and IP blocklists with IPv4-mapped IPv6 or non-ASCII IP encodings (`2493548`, `1702864`, `2552179`).
+- **Spotting passive clues in headers, non-GUI endpoints, and protocol behaviors:** Disclosed reports highlight error-reporting keys spotted in CSP report URLs (`374737`), non-GUI status endpoints (`895696`), raw absolute-URI requests on port 80 (`207477`), XML-RPC pingback handlers (`406387`), and passive-mode (`PASV`) FTP data-channel redirects (`1145454`).
+- **Exercising media and document pipelines in server-side contexts:** Uploading crafted video containers to exercise transcoder playlist parsing (`237381`) or importing media that executes client-side script logic in a server-side browser (`530974`) surfaced high-impact internal reads.
+
 ## 5. Procedure
 
-**Step 1 — inventory every outbound fetch surface and passive clue.** Proxy normal navigation, account settings, integrations, uploads, exports, and checkout/AJAX flows to list every parameter accepting a URL, hostname, IP, or server configuration (`1691501`, `1086206`, `1736390`). Also inspect CSP reporting headers and client-side JavaScript for error-tracking project keys (`374737`), exposed GraphQL queries (`1864188`), OIDC `request_uri` parameters (`1379080`), and SAML metadata import options (`324005`). Stop once every endpoint capable of triggering a server-side connection is cataloged.
+**Step 1 — inventory every outbound fetch surface and passive clue.** Proxy normal navigation, account settings, integrations, uploads, exports, and checkout/AJAX flows. List every parameter accepting a URL, hostname, IP, or server configuration (`1691501`, `1086206`, `1736390`). Also inspect CSP reporting headers and client-side JavaScript for error-tracking project keys (`374737`), exposed GraphQL queries (`1864188`), OIDC `request_uri` parameters (`1379080`), and SAML metadata import options (`324005`). Expect a complete map of outbound-capable inputs; stop once every endpoint capable of triggering a server-side connection is cataloged.
 
-**Step 2 — establish out-of-band reachability with controlled external targets.** For each cataloged sink — image/avatar proxies (`395521`, `878779`), link/chat previews (`1220688`, `197365`), webhook/integration testers (`382612`, `446593`), repository/project importers (`191216`, `709951`), XML-RPC pingbacks (`406387`, `1890719`), or unauthenticated payment/status endpoints (`1086206`, `1300585`) — supply a unique URL pointing to your controlled external listener. Record whether the outbound request occurs synchronously or asynchronously, what HTTP method, headers, or credentials are attached (`411865`, `1067443`, `429617`), and whether the response body, status, or debug log is reflected back to you (`1628102`, `427835`). Stop once every sink has a baseline reachability verdict.
+**Step 2 — establish out-of-band reachability with controlled external targets.** Supply a unique URL pointing to your controlled external listener for each cataloged sink. Cover image/avatar proxies (`395521`, `878779`), link/chat previews (`1220688`, `197365`), webhook/integration testers (`382612`, `446593`), repository/project importers (`191216`, `709951`), XML-RPC pingbacks (`406387`, `1890719`), and unauthenticated payment/status endpoints (`1086206`, `1300585`). Record whether the request is synchronous or asynchronous, what method, headers, or credentials are attached (`411865`, `1067443`, `429617`), and whether responses or debug logs reflect back (`1628102`, `427835`). Expect external callbacks or reflection verdicts for each active sink; stop once every sink has a baseline reachability verdict.
 
-**Step 3 — probe reverse-proxy headers, routing cookies, and forward-proxy request lines.** Even where no URL parameter exists, test how the edge proxy and backend routes handle `Host` (`398799`, `429617`, `2696271`), `X-Forwarded-Host` with authority-confusion characters (`727330`), backend-routing cookies (`1119224`, `1119228`), URL rewrite parameters (`2585374`, `2612028`), and absolute-form URIs in raw HTTP request lines (`207477`). Check listener logs for leaked internal reverse-proxy authentication headers (`429617`) and compare error statuses against timeouts for internal port reachability (`207477`, `727330`). Stop when routing headers, cookies, and proxy parsing rules are verified.
+**Step 3 — probe reverse-proxy headers, routing cookies, and forward-proxy request lines.** Test how the edge proxy and backend routes handle `Host` (`398799`, `429617`, `2696271`), `X-Forwarded-Host` with authority-confusion characters (`727330`), backend-routing cookies (`1119224`, `1119228`), URL rewrite parameters (`2585374`, `2612028`), and absolute-form URIs in raw HTTP request lines (`207477`). Check listener logs for leaked internal reverse-proxy authentication headers (`429617`) and compare error statuses against timeouts for internal port reachability (`207477`, `727330`). Expect either clean rejection of untrusted routing headers or observable misrouting/header leakage; stop when routing headers, cookies, and proxy parsing rules are verified.
 
-**Step 4 — test internal, loopback, and metadata targets directly, observing error and timing oracles.** When direct internal targets are permitted by scope, test canonical loopback and link-local/cloud metadata addresses against fetchers, proxies, SAML importers, and config testers (`1691501`, `324005`, `1628102`, `395521`). Notice when an endpoint suppresses the body: compare connection-refused errors, TLS/content-parsing errors, HTTP status codes, and response latency across closed, non-HTTP, and open HTTP test ports (`1300585`, `243865`, `213358`, `178184`, `913276`). Where appended suffixes break internal URLs, test whether a query delimiter preserves the target path (`1628102`). Stop once direct destination restrictions and error/timing behavior are mapped.
+**Step 4 — test internal, loopback, and metadata targets directly, observing error and timing oracles.** Test canonical loopback and link-local/cloud metadata addresses against fetchers, proxies, SAML importers, and config testers when direct internal targets are permitted by scope (`1691501`, `324005`, `1628102`, `395521`). When an endpoint suppresses the body, compare connection-refused errors, TLS/content-parsing errors, HTTP status codes, and response latency across closed, non-HTTP, and open HTTP test ports (`1300585`, `243865`, `213358`, `178184`, `913276`). Where appended suffixes break internal URLs, test whether a query delimiter preserves the target path (`1628102`). Expect either consistent private-IP blocking or distinct status/timing oracles; stop once direct destination restrictions and error/timing behavior are mapped.
 
-**Step 5 — systematically test SSRF filter and validator bypasses.** When a literal loopback or private IP is rejected, test six documented bypass classes against the same sink:
+**Step 5 — systematically test SSRF filter and validator bypasses.** Test six documented bypass classes against any sink that rejects literal loopback or private IPs:
 1. *Alternative IP encodings and zero/IPv6 representations*: test IPv4-mapped IPv6 notations (`736867`, `2301565`, `2493548`), IPv6 unspecified addresses (`61312`, `386292`), IPv4 zero/unspecified addresses (`288950`), octal/hexadecimal/decimal IP forms (`215105`, `287245`, `287835`, `863221`), and Unicode/non-ASCII numeric representations (`1702864`) — native resolvers returning empty lists on non-canonical IPs can cause blocklists to fail open (`287245`, `287835`).
 2. *HTTP redirects*: point the sink at an external URL you control that returns a `302`/`303` redirect to a restricted internal IP, non-standard port, or alternate scheme (`204513`, `187520`, `287496`, `272095`, `228377`, `809248`, `850114`, `508459`).
-3. *DNS resolution and rebinding*: use an external domain resolving directly to an internal IP when filters only regex-check raw hostnames (`913276`, `879803`), or use a short-TTL authoritative DNS server alternating between a public IP and an internal IP — or failing initially on lookup errors — to exploit validation-to-fetch TOCTOU gaps (`541169`, `632101`, `2115212`).
+3. *DNS resolution and rebinding*: use an external domain resolving directly to an internal IP when filters only regex-check raw hostnames (`913276`, `879803`). Alternatively, use a short-TTL authoritative DNS server alternating between a public IP and an internal IP — or failing initially on lookup errors — to exploit validation-to-fetch TOCTOU gaps (`541169`, `632101`, `2115212`).
 4. *URL parser differentials and string-matching flaws*: probe substring allowlists with the expected domain placed in query or path segments (`398641`), backslash/at-sign authority confusion (`1747596`, `704621`), double URL encoding (`878779`), trailing dots (`1410214`), or hostname encoding mismatches (`2552179`).
 5. *Delimiter, header, and flag injection*: test line-feed characters before allowed URLs (`514224`), newline injection inside webhook token/header fields (`299473`), and URL-derived configuration flag injection during repository imports (`855276`).
 6. *Model/attribute injection in imports*: inspect exported project or backup archives to see if remote-attachment URL or header setters survive import sanitization (`826361`).
-Stop once every validation layer — parser, DNS resolver, IP filter, and redirect handler — consistently blocks internal destinations.
+Expect either consistent multi-layer rejection or a concrete filter bypass; stop once every validation layer — parser, DNS resolver, IP filter, and redirect handler — consistently blocks internal destinations.
 
-**Step 6 — probe document, SVG, PDF, Markdown, media, and headless-browser pipelines.** Upload SVG content even under standard image extensions (`223203`), test SVG `fill` attributes (`265050`), submit Markdown image links redirecting across schemes (`228377`), and test diagram or stylesheet directives (`689245`, `1595006`). For PDF generators and media-import/screenshot services, test whether HTML/iframe sanitizer bypasses or client-side script redirects execute in a server-side browser context (`1115139`, `530974`, `1067443`, `1628209`), and test video/media uploaders for external playlist references (`237381`, `1062888`). Stop when every file, document, and rendering parser isolates network egress and local file access.
+**Step 6 — probe document, SVG, PDF, Markdown, media, and headless-browser pipelines.** Upload SVG content even under standard image extensions (`223203`), test SVG `fill` attributes (`265050`), submit Markdown image links redirecting across schemes (`228377`), and test diagram or stylesheet directives (`689245`, `1595006`). For PDF generators and media-import/screenshot services, test whether HTML/iframe sanitizer bypasses or client-side script redirects execute in a server-side browser context (`1115139`, `530974`, `1067443`, `1628209`). Test video/media uploaders for external playlist references (`237381`, `1062888`). Expect isolated rendering without internal network or file access; stop when every file, document, and rendering parser isolates network egress and local file access.
 
-**Step 7 — test non-HTTP protocols, XML/XXE, and FTP passive-mode redirection.** Verify whether URL parameters or repository importers permit non-HTTP schemes (`441090`, `271224`, `288353`) or Windows UNC paths (`2585385`). Audit XML endpoints for external entity resolution (`742808`, `448598`) and pingback handlers (`406387`, `1890719`). Where outbound FTP clients connect to user-controlled servers, test whether returning an internal IP/port in passive-mode (`PASV`) negotiation redirects the data channel (`1145454`, `1040166`). Stop when scheme allowlists, XML entity settings, and protocol state checks hold.
+**Step 7 — test non-HTTP protocols, XML/XXE, and FTP passive-mode redirection.** Verify whether URL parameters or repository importers permit non-HTTP schemes (`441090`, `271224`, `288353`) or Windows UNC paths (`2585385`). Audit XML endpoints for external entity resolution (`742808`, `448598`) and pingback handlers (`406387`, `1890719`). Where outbound FTP clients connect to user-controlled servers, test whether returning an internal IP/port in passive-mode (`PASV`) negotiation redirects the data channel (`1145454`, `1040166`). Expect strict HTTP/HTTPS scheme enforcement and disabled external entities; stop when scheme allowlists, XML entity settings, and protocol state checks hold.
 
 ## 6. How to prove it
 
@@ -67,65 +79,50 @@ Collect the minimal, non-destructive proof that demonstrates an internal or unin
 - **Non-SSRF bugs misfiled under `ssrf`** — **21 of 224 (9.4%)** read reports in `classified/ssrf/` were off-topic (`noise` 7, `dos` 2, `access-control` 2, `input-validation` 2, `html-injection` 2, and 1 each of `csrf`, `improper-input-validation`, `info-disclosure`, `xss`, `crlf-injection`, `xxe`). Client-side HTML injection, pure DoS without network pivoting, or missing access control on a local endpoint without server-initiated outbound requests are not SSRF.
 - **Local-environment constraints vs. production parity** — in `287245`, the researcher demonstrated the DNS resolver bypass condition in the open-source gem but noted they could not verify full exploitation in production; clearly separate confirmed local library behavior from verified production impact.
 
-## 8. What the read reports teach, in one line each
+## 8. What the read reports teach
 
-- 374737 — spotting an error-tracking project key in CSP report headers leads straight to source-scraping SSRF on the ingestion API.
-- 809248 — runner HTTP clients communicating with user-controlled daemon endpoints must validate destination hosts across HTTP redirects.
-- 223203 — SVG content uploaded under an allowed image extension can be parsed for external references before file-type validation rejects it.
-- 541169 — performing separate DNS lookups for IP blocklist checks and the actual HTTP request creates a classic DNS-rebinding TOCTOU gap.
-- 925527 — reviewing prior SSRF fix pull requests exposes omitted special-purpose IP ranges that still pass redirect validation.
-- 406387 — legacy XML-RPC pingback endpoints remain reliable unauthenticated triggers for server-side outbound HTTP requests.
-- 1691501 — profile-picture URL downloaders often confirm internal callbacks externally while leaking loopback reachability via JSON errors.
-- 228377 — server-side Markdown image fetchers following 302 redirects can be smuggled into non-HTTP schemes if schemes aren't re-checked.
-- 1145454 — standard FTP clients that trust arbitrary IP/port pairs in server `PASV` responses allow data-channel redirection into internal ports.
-- 299473 — chaining unvalidated webhook destinations with newline injection in secret token headers turns SSRF into internal queue RCE.
-- 826361 — project import sanitizers that leave remote-attachment URL and header attributes intact trigger authenticated internal fetches on import.
-- 855276 — interpolating repository import URLs directly into clone config strings allows injecting proxy configuration keys.
-- 1628102 — integration connection testers paired with downloadable plain-text HTTP debug logs turn blind endpoints into full-read SSRF.
-- 514224 — prepending an internal host and line-feed delimiter before an allowed URL bypasses naive query-parameter host checks.
-- 446593 — third-party repository integration test-and-save actions can issue arbitrary internal POST requests to metadata endpoints.
-- 878779 — double URL-encoding path and query sequences on monitoring avatar proxies can chain external redirects into unauthenticated full-read SSRF.
-- 204513 — validating redirect schemes without re-checking resolved IPs and ports lets image proxies probe internal non-standard ports.
-- 207477 — sending raw HTTP requests with an absolute URI on port 80 exposes open forward-proxy routing and internal XSPA port scanning.
-- 2301565 — webhook redirect filters that miss IPv4-mapped IPv6 normalization expose cloud instance metadata headers in webhook logs.
-- 530974 — media import pipelines executing untrusted external HTML and JavaScript inside server-side browsers expose cloud metadata.
-- 237381 — crafted subtitle chunks inside uploaded video containers can abuse transcoder playlist concatenation to read local node files.
-- 398799 — OAuth controllers building outbound client destinations from an unvalidated incoming `Host` header invite routing SSRF.
-- 1086206 — unauthenticated checkout AJAX parameters such as address fields can trigger blind server-side HTTP requests.
-- 287245 — native DNS resolvers returning empty arrays for non-canonical IPv4 encodings cause denylist intersection checks to fail open.
-- 324005 — SAML metadata URL importers that leak granular connection and TLS errors expose internal port and metadata status.
-- 287835 — comparing native resolver behavior across Linux hosts exposes why zero-padded and hex IPs silently bypass exclusion gems.
-- 632101 — failing open when initial DNS resolution raises an error lets attackers bypass IP pinning via controlled DNS failures.
-- 427835 — calendar subscription proxies lacking private-IP blocks return raw unparsed responses from localhost HTTP services.
-- 1890719 — testing exposed XML-RPC endpoints with unauthenticated pingback calls quickly confirms blind outbound request capability.
-- 411865 — overriding push subscription endpoint URLs leaks sensitive authorization and encryption headers to external listeners.
-- 398641 — naive substring allowlists on image proxy parameters are bypassed simply by placing the expected domain in a query parameter.
-- 1747596 — authority and backslash discrepancies between frontend allowlists and backend HTTP clients leak alive internal hosts.
-- 187520 — scraping endpoints that follow redirects without re-validating IPs can forward embedded URL basic-auth credentials internally.
-- 727330 — honoring `X-Forwarded-Host` with flawed authority parsing enables timing-based internal port scans via at-sign confusion.
-- 1115139 — bypassing HTML sanitization in PDF templates lets embedded iframes render internal HTTPS cluster API responses.
-- 243865 — remote file-replacement handlers in dashboards leak internal port state by contrasting connection vs. content-parsing errors.
-- 191216 — repository import-by-URL flows missing destination checks initiate immediate server-side fetches during repo creation.
-- 850114 — admin notification server settings that follow HTTP redirects on status checks allow internal port and service enumeration.
-- 1300585 — HTTP monitoring APIs turn timeout warnings vs. response-parsing failures into a clean remote port-scanning oracle.
-- 709951 — testing project importers in a local container with a loopback listener cleanly confirms unblocked internal connections.
-- 287496 — external URL shortener redirects bypass web-resource API filters that only validate the initially submitted URL.
-- 386292 — redirecting event-subscription verification to an IPv6 unspecified address bypasses blocklists and leaks internal service banners.
-- 206894 — REST endpoints fetching arrays of image URLs from JSON bodies leak outbound request headers and access local ports.
-- 736867 — calendar import URL filters that fail to normalize IPv4-mapped IPv6 addresses permit authenticated loopback reads.
-- 913276 — checking only literal loopback hostnames without resolving DNS lets external domains pointed at loopback scan internal ports.
-- 382612 — staging payment-notification callback simulators can return full internal service responses directly to the caller.
-- 879803 — inspecting prior SSRF fix commits shows when oEmbed filters only regex-check raw hostnames without DNS or redirect checks.
-- 213358 — developer app release download fields leak closed, non-HTTP, and open HTTP loopback port status through distinct errors.
-- 374818 — concatenating GET query parameters straight into backend HTTP client URLs exposes fixed internal service ports.
-- 178184 — re-testing link-card validators years after a patch catches regressions exposing unspecified-host path and port oracles.
-- 272095 — remote JSON schema validators that fail to revalidate redirects leak local loopback port state via validation errors.
-- 265050 — absolute URLs inside SVG `fill` attributes can trigger server-side requests and embed fetched SVG content on render.
-- 158016 — remote list-image update parameters lacking internal IP filtering disclose internal service banners in verbose errors.
-- 215105 — repository import blocklists that only match canonical loopback IPs are bypassed by octal and hexadecimal IP notations.
-- 429617 — reverse proxies routing GraphQL upstreams by client `Host` headers leak internal proxy auth headers externally.
-- 1067443 — headless theme-screenshot renderers following client-side JS redirects leak internal service authentication headers.
-- 288950 — inspecting private-IP validation helpers in an interactive console quickly spots omitted zero-address netblocks.
+| Report ID | Severity | Variant | One-line lesson |
+|---|---|---|---|
+| 878779 | critical | avatar endpoint double-encoding redirect | Improper URL decoding combined with unrestricted redirect following on the avatar endpoint allowed forging arbitrary outbound requests and returning their bodies. |
+| 632101 | high | DNS rebinding protection error bypass | Failing open when initial DNS resolution raises an error skips IP pinning and allows subsequent rebinding to internal addresses. |
+| 541169 | high | DNS rebinding validation TOCTOU bypass | Time-of-check to time-of-use gap caused by performing separate DNS resolutions for IP blocklist validation and the outbound HTTP request. |
+| 187520 | high | HTTP redirect SSRF filter bypass | Failure to re-validate destination IPs and ports after HTTP redirects while forwarding embedded URL credentials. |
+| 398799 | high | Host header routing URL injection | The endpoint constructed its outbound request destination from an unvalidated `Host` header while explicitly allowing local network requests. |
+| 879803 | high | Hostname regex check DNS bypass | The SSRF filter only inspects the raw URL hostname string and protocol without resolving DNS or re-validating redirect destinations against internal IP ranges. |
+| 406387 | high | XML-RPC pingback arbitrary URL fetch | The XML-RPC pingback handler initiates outbound requests to user-supplied URLs without allowlisting or blocking internal destinations. |
+| 1890719 | high | XML-RPC pingback outbound request trigger | Unauthenticated XML-RPC pingback functionality enabled without outbound destination restrictions. |
+| 1628102 | high | configuration test endpoint full SSRF | The integration tester sends outbound requests to user-configured URLs without blocking private or link-local IP ranges and exposes raw HTTP responses in downloadable logs. |
+| 1691501 | high | profile image URL downloader fetch | The file-upload URL downloader fetches user-supplied URLs without restricting loopback or internal network destinations. |
+| 826361 | high | project import model attribute injection | The project import attribute sanitizer fails to strip or blocklist remote-fetch uploader attributes on imported models. |
+| 411865 | high | push subscription endpoint URL override | Missing domain allowlist validation on the user-supplied push subscription endpoint URL before sending authenticated outbound requests. |
+| 855276 | high | repository config flag injection SSRF | The repository importer interpolates an unvalidated URL directly into a configuration flag key without validating or escaping key boundaries. |
+| 398641 | high | substring URL allowlist bypass | Naive substring matching instead of strict URL host parsing and allowlisting on the proxied destination. |
+| 299473 | high | webhook destination and header injection | The webhook feature lacks destination IP/port restrictions for outbound requests and fails to sanitize newline characters in the secret token header. |
+| 913276 | medium | DNS resolution blocklist bypass | The URL validator rejects literal loopback hostnames without resolving DNS to verify that the destination IP address is non-internal. |
+| 1300585 | medium | HTTP check API URL parameter | Unvalidated user-supplied target URLs combined with distinct timeout and parsing error responses. |
+| 272095 | medium | HTTP redirect validation bypass | URL fetcher fails to revalidate HTTP redirect destinations against loopback and local addresses. |
+| 736867 | medium | IPv4-mapped IPv6 filter bypass | The SSRF IP filter fails to normalize and block IPv4-mapped IPv6 addresses targeting loopback or private network ranges. |
+| 178184 | medium | Link card validator differential SSRF | The validator fails to block unspecified or loopback IP addresses and leaks granular connection and parsing errors in its response. |
+| 324005 | medium | SAML metadata URL import SSRF | The SAML metadata URL importer permitted requests to loopback and link-local metadata addresses while leaking detailed connection error messages. |
+| 265050 | medium | SVG fill attribute URL fetch | Missing origin restrictions and sanitization on SVG `fill` attribute URL references evaluated server-side. |
+| 207477 | medium | absolute-URI HTTP forward proxy abuse | The web or proxy server accepted absolute-form request URIs from external clients and forwarded requests to arbitrary external and internal destinations without access controls. |
+| 427835 | medium | authenticated proxy URL parameter fetch | Lack of private IP blocking on the proxy endpoint and returning raw responses without validating calendar format. |
+| 727330 | medium | forwarded host header SSRF bypass | Honoring the `X-Forwarded-Host` header for backend routing with flawed validation vulnerable to at-sign authority confusion. |
+| 204513 | medium | image proxy redirect port bypass | Restricting redirect protocols alone without validating resolved destination IPs and ports after HTTP redirects permits internal network access. |
+| 850114 | medium | notification server configuration redirect fetch | The application allows administrators to configure arbitrary notification hosts and follows HTTP redirects without destination validation. |
+| 1086206 | medium | payment AJAX parameter blind SSRF | The unauthenticated payment creation AJAX handler initiated outbound requests to user-supplied strings in address parameters without URL validation. |
+| 709951 | medium | project importer external URL fetch | The project importer fails to block loopback and internal network addresses when initiating outbound connections. |
+| 215105 | medium | repository import IP blocklist bypass | The URL validation filter only blocks canonical loopback representations and fails to normalize or block octal, hexadecimal, and decimal IP encodings. |
+| 191216 | medium | repository import by URL fetch | Lack of URL destination validation before initiating server-side repository fetch requests. |
+| 446593 | medium | repository integration API URL fetch | The integration configuration did not restrict user-supplied repository URLs from targeting internal network addresses or cloud metadata endpoints. |
+| 429617 | medium | reverse proxy Host header misrouting | The reverse proxy trusts the client-supplied `Host` header for upstream routing without an allowlist and forwards sensitive internal authentication headers externally. |
+| 809248 | medium | unrestricted HTTP redirect following | The backend HTTP client followed redirects returned by an untrusted executor endpoint without validating destination hosts. |
+| 2301565 | medium | webhook redirect IPv6 filter bypass | The webhook SSRF validation failed to normalize and block IPv4-mapped IPv6 addresses when following HTTP redirects. |
+| 386292 | medium | webhook subscription URL redirect bypass | Incomplete IP blocklist validation that failed to block IPv6 unspecified address representations after HTTP redirection. |
+| 1145454 | low | FTP passive response target redirection | The FTP client trusts IP addresses and ports returned in server `PASV` responses without verifying they match the control connection's remote host. |
+| 1115139 | low | HTML sanitizer bypass PDF SSRF | Incomplete HTML sanitization prior to server-side PDF generation combined with unrestricted HTTPS egress to internal cluster endpoints. |
+| 206894 | low | JSON image array URL fetch | Lack of an allowlist or internal IP filtering when fetching image URLs supplied in JSON request bodies. |
+| 228377 | low | Markdown image redirect scheme smuggling | The server-side image fetcher follows HTTP redirects without restricting target URI schemes or destination network addresses. |
 
 Full originals: https://hackerone.com/reports/<id> for each ID above.
 

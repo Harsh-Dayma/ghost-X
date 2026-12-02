@@ -1,6 +1,7 @@
 # Cross-site scripting (XSS) — testing playbook
 
-> Built for authorized testing only, from publicly disclosed HackerOne reports. Every claim traces to a report ID; open it for the full original write-up. Sources: classified/xss/ (1,720 reports); this chapter deep-reads the 12 most detailed.
+> Built for authorized testing only, from publicly disclosed HackerOne reports. Every claim traces to a report ID; open it for the full original write-up.
+> **Stats:** 1,718 reports in `classified/xss/` | 12 read (template chapter; on-topic % not separately extracted) | **Top surfaces:** reflected GET/POST parameters, echoed cookies, `postMessage` handlers, OAuth/SSO flows, outdated third-party components.
 
 ## 1. What this test is trying to learn
 
@@ -8,7 +9,9 @@ Whether any input you control — a parameter, a header, a cookie, a file name, 
 
 ## 2. When to run it
 
-Worth concentrated effort when the target has any of: user-generated content rendered to other users (reviews, tickets, chat), file upload with preview/download, third-party embedded components (documentation viewers, analytics, chat widgets), SSO/OAuth sign-in flows, or admin panels that display user-supplied strings (names, user agents, referers). Skip deep XSS hunting on pure JSON APIs consumed only by non-browser clients, unless a value flows into a web view or an HTML email.
+Worth concentrated effort when the target has user-generated content rendered to other users (reviews, tickets, chat), file upload with preview/download, third-party embedded components (documentation viewers, analytics, chat widgets), SSO/OAuth sign-in flows, or admin panels displaying user-supplied strings (names, user agents, referers). Skip deep XSS hunting on pure JSON APIs consumed only by non-browser clients, unless a value flows into a web view or an HTML email.
+
+When XSS overlaps with cross-origin or session-chaining surfaces, pair this chapter with [auth-bypass.md](auth-bypass.md) (OAuth/SSO account takeover), [csrf.md](csrf.md) (state-changing actions), and [open-redirect.md](open-redirect.md) (redirect and fragment-leak chains).
 
 ## 3. What you need already
 
@@ -26,23 +29,32 @@ A crawled site map from Burp Suite, at least two account tiers (regular user and
 | 6 | Stored fields shown to staff/admins | Submit a marker string in name, user agent, referer, uploaded filename; check where it renders | 1091118 (blind XSS in Rocket.Chat livechat) |
 | 7 | API responses rendered as HTML | Content-Type of JSON/XML endpoints; do browsers render them as HTML when navigated to directly? | 1719588 (Reddit API HTML injection) |
 
+### How hunters actually found these
+
+Recurring discovery behaviors from the read reports in this template chapter:
+
+- **Probing non-obvious reflection channels:** Testing POST-only hidden form parameters (`1003433`) and echoed cookie values (`2010530`) when standard query parameters are properly encoded.
+- **Auditing `postMessage` listeners in DevTools:** Searching loaded JavaScript for `addEventListener("message"` without `event.origin` validation and tracing data flow to cookie or DOM sinks (`1081167`).
+- **Manipulating OAuth response modes:** Switching `response_type` or `response_mode` during social sign-in to land tokens in URL fragments readable by framed or same-site XSS (`1567186`).
+- **Fingerprinting third-party widgets and blind sinks:** Checking version banners on `/documentation` or chat widgets against known advisories (`418823`) and planting callback markers in staff-visible support fields (`1091118`).
+
 ## 5. Procedure
 
-**Step 1 — inventory every reflection.** In Burp, send each unique parameter value `kxltest123`. Search all responses for `kxltest123`. Record: parameter, context it appears in (HTML body, attribute, JavaScript string, comment), and whether the response's Content-Type is HTML. Stop when every parameter in your site map has a reflection verdict.
+**Step 1 — Inventory every reflection.** In Burp, send a unique marker (`kxltest123`) in every parameter and search all responses for it. Record the parameter, the reflection context (HTML body, attribute, JavaScript string, or comment), and whether the Content-Type is HTML. Stop when every parameter in your site map has a reflection verdict.
 
-**Step 2 — classify each reflection's context.** For each hit, determine what characters survive the round trip: quotes, angle brackets, backslashes. The context (tag body, attribute value, JS string) decides which characters you need intact. If the response encodes `<` but not `"`, an attribute-injection may still be possible — note it and continue; do not declare the app safe because one context is encoded.
+**Step 2 — Classify each reflection's context.** For each hit, determine which characters survive unencoded: quotes, angle brackets, and backslashes. The context decides which characters you need intact; for example, if `<` is encoded but `"` is not, attribute injection may still work. Stop once every reflected parameter has a list of unencoded characters and a viable or ruled-out injection context.
 
-**Step 3 — test the cookie surface separately.** Cookies often skip the server-side escaping applied to parameters. Set a custom cookie with a marker, reload, and view source. Then test whether the application lets you set one cookie's value through another channel — a query parameter that is copied into a cookie (Yelp's `?canary=` copied into `yelpmainpaastacanary`, letting the attacker smuggle a `guvo` cookie past cookie parsing, report 2010530). If a cookie is reflected and a non-HTTPOnly session cookie exists on the same origin, impact is immediate.
+**Step 3 — Test the cookie surface separately.** Set a custom cookie with a marker, reload, and view source to see if it reflects unescaped. Next, test whether a query parameter copies into a cookie (such as `?canary=` copied into `yelpmainpaastacanary` to smuggle a `guvo` cookie in report 2010530). If a cookie reflects and a non-HttpOnly session cookie exists on the same origin, impact is immediate. Stop after testing all reflected cookies and any parameter-to-cookie copy paths.
 
-**Step 4 — audit every `postMessage` listener.** In DevTools, search loaded JavaScript for `addEventListener("message"` and for `e.origin`/`event.origin` comparisons. A listener that reads `e.data` without validating `e.origin` accepts messages from any origin that can frame or open the page. Trace what the data controls — in report 1081167 it reached a Google Analytics call queue and from there `document.cookie` writes. Even without script execution, a postMessage primitive that writes cookies or DOM is a finding.
+**Step 4 — Audit every `postMessage` listener.** In DevTools, search loaded JavaScript for `addEventListener("message"` and check for `e.origin` or `event.origin` validation. A listener that reads `e.data` without validating origin accepts messages from any framing or opening origin (report 1081167 traced this to `document.cookie` writes via a Google Analytics queue). Even without script execution, a `postMessage` primitive that writes cookies or DOM is a finding. Stop once every listener's origin check and reachable sink is documented.
 
-**Step 5 — trace the SSO flow end to end.** Start a social sign-in, and before completing it, modify `response_type` and `response_mode` on the provider's authorization request. Check whether the application enforces only its expected mode (`web_message` / postMessage) or also accepts fragment or query responses that place tokens in the URL. Then find any origin that both (a) is allowed to receive or read the URL and (b) has an XSS or same-origin quirk — in report 1567186, a sandboxed `redditmedia.com` iframe that inherited `window.name` from its parent combined with a fragment response mode to leak the Apple sign-in code to the attacker. This step is what turns a low-severity XSS into a one-click account takeover.
+**Step 5 — Trace the SSO flow end to end.** Start a social sign-in and modify `response_type` and `response_mode` on the provider's authorization request before completing it. Check whether the app accepts fragment or query responses instead of `web_message`, placing tokens in the URL. Then check if any allowed origin has an XSS or framing quirk to read that URL (report 1567186 combined a fragment response with a sandboxed `redditmedia.com` iframe inheriting `window.name` for one-click ATO). Stop once you confirm whether tokens can be forced into a readable URL and read by another page.
 
-**Step 6 — fingerprint embedded components.** For every third-party widget — documentation (Swagger), chat (Rocket.Chat, LiveChat), analytics, rich-text editors — record the exact version and check it against public advisories. Report 418823 was simply an outdated Swagger UI accepting a crafted definition document; report 1091118 was a Rocket.Chat livechat widget firing on the support domain. Components outside the main application origin are frequently missed by the program's own testing.
+**Step 6 — Fingerprint embedded components.** Record the exact version of every third-party widget—documentation viewers (Swagger UI), chat widgets (Rocket.Chat, LiveChat), analytics, and rich-text editors. Check each version against public XSS advisories (report 418823 exploited an outdated Swagger UI on `/documentation`). Components outside the main application origin are frequently missed by routine testing. Stop when every third-party widget's version is checked against known advisories.
 
-**Step 7 — plant blind XSS markers in staff-visible fields.** Where scope allows, submit harmless callback-bearing markers in fields an administrator or agent will later view in a backend tool: support tickets, display names, uploaded file names, user agent. Confirm firing through your collector. The mark of a good blind XSS report (1091118) is documenting exactly which backend page fired, with which cookies visible, not just that a callback arrived.
+**Step 7 — Plant blind XSS markers in staff-visible fields.** Where scope allows, submit harmless callback-bearing markers in fields viewed by staff: support tickets, display names, uploaded file names, and user agents. Confirm firing in your collector and record which backend page fired and which cookies were visible (report 1091118). Stop after submitting markers to all in-scope staff-visible fields and allowing a reasonable review window on your collector.
 
-**Step 8 — chain before you report.** A reflected XSS on a forgotten subdomain is low severity alone. Before writing it up, spend the effort to chain: does a session cookie lack HttpOnly (cookie theft)? Does an admin panel on the same origin render the same store (report 2010530 chained cookie reflection + parsing confusion into a persistent XSS that installed a keylogger on the business login page)? Can the XSS receive an OAuth code (step 5)? The corpus shows the difference between an accepted $100 report and a $7,500+ one is usually the chain, not the injection.
+**Step 8 — Chain before you report.** Evaluate whether a low-severity XSS can reach a session cookie lacking `HttpOnly`, persist into an admin panel (report 2010530), or capture an OAuth code (Step 5). The corpus shows that chaining is what separates a $100 low-severity report from a $7,500+ critical finding. Stop once you have either proved the highest reachable impact chain or confirmed the XSS is isolated.
 
 ## 6. How to prove it
 
@@ -57,16 +69,18 @@ The smallest evidence set that holds up in a report: the request with the marker
 
 ## 8. What the read reports teach, in one line each
 
-- 1003433 — POST-only reflection found by auto-submitting a hidden form; test POST bodies even when the UI shows no input.
-- 2010530 — cookie values reflected unescaped; a query parameter that plants a cookie is the delivery vehicle.
-- 1081167 — unvalidated postMessage origin; the impact work is finding the reachable sink, not the listener itself.
-- 1567186 — OAuth response-mode switch plus a sandboxed iframe; tokens in fragments are read by more windows than the one that requested them.
-- 418823 — outdated Swagger UI; every `/documentation` page is a component-version check.
-- 1091118 — blind XSS fires in third-party chat backends; the report quality came from documenting the firing context.
-- 1719588 — an API endpoint whose response browsers render as HTML; check Content-Type behavior, not just the body.
+| Report ID | Severity | Variant | One-line lesson |
+|---|---|---|---|
+| 1719588 | critical | HTML injection (API response) | An API endpoint whose response browsers render as HTML; check Content-Type behavior, not just the body. |
+| 1567186 | critical | OAuth + DOM XSS | OAuth response-mode switch plus a sandboxed iframe; tokens in fragments are read by more windows than the one that requested them. |
+| 2010530 | high | Cookie reflection / Stored XSS | Cookie values reflected unescaped; a query parameter that plants a cookie is the delivery vehicle. |
+| 1081167 | medium | DOM XSS (`postMessage`) | Unvalidated `postMessage` origin; the impact work is finding the reachable sink, not the listener itself. |
+| 1003433 | medium | Reflected XSS (POST) | POST-only reflection found by auto-submitting a hidden form; test POST bodies even when the UI shows no input. |
+| 1091118 | low | Blind XSS | Blind XSS fires in third-party chat backends; report quality came from documenting the firing context. |
+| 418823 | low | Reflected XSS (3rd-party) | Outdated Swagger UI; every `/documentation` page is a component-version check. |
 
 Full originals: https://hackerone.com/reports/<id> for each ID above.
 
 ## 9. Gaps and honesty
 
-This chapter deep-read 12 of 1,720 XSS reports. The 12 were chosen by report length, not by representativeness; DOM XSS via client-side template engines and mutation XSS are present in the folder but under-sampled here. The next pass should read the `mobile` (WebView UXSS, e.g., 906433) and `graphQL` folders for adjacent patterns, and re-run the classifier on the 2,612 currently uncategorized reports to recover more XSS cases.
+This chapter deep-read 12 of 1,718 XSS reports. The 12 were chosen by report length, not by representativeness; DOM XSS via client-side template engines and mutation XSS are present in the folder but under-sampled here. The next pass should read the `mobile` (WebView UXSS, e.g., 906433) and `graphQL` folders for adjacent patterns, and re-run the classifier on the 2,612 currently uncategorized reports to recover more XSS cases.

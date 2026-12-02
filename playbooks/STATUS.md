@@ -17,3 +17,15 @@
 | graphQL | 86 | 86 (largest) | 67 | 1 (>=3) / 58 total | playbooks/graphQL.md | 0 smaller reports unread; 19/86 off-topic; 57 <3 variants |
 | deserialization | 61 | 61 (largest) | 54 | 1 (>=3) / 48 total | playbooks/deserialization.md | 0 smaller reports unread; 7/61 off-topic; 47 <3 variants |
 | cors | 58 | 58 (largest) | 41 | 2 (>=3) / 29 total | playbooks/cors.md | 0 smaller reports unread; 17/58 off-topic; 27 <3 variants |
+| prototype-pollution | 54 | 54 (largest) | 52 | 3 (>=3) / 41 total | playbooks/prototype-pollution.md | 0 smaller reports unread; 2/54 off-topic; 38 <3 variants |
+| web-cache | 52 | 52 (largest) | 43 | 2 (>=3) / 35 total | playbooks/web-cache.md | 0 smaller reports unread; 9/52 off-topic; 33 <3 variants |
+| file-upload | 47 | 47 (largest) | 34 | 0 (>=3) / 33 total | playbooks/file-upload.md | 0 smaller reports unread; 13/47 off-topic; 33 <3 variants |
+| request-smuggling | 44 | 44 (largest) | 42 | 0 (>=3) / 40 total | playbooks/request-smuggling.md | 0 smaller reports unread; 2/44 off-topic; 40 <3 variants |
+| oauth | 62 | 62 (largest) | 41 | 1 (>=3) / 34 total | playbooks/oauth.md | 0 smaller reports unread; 21/62 off-topic; 33 <3 variants |
+| xxe | 27 | 27 (largest) | 26 | 0 (>=3) / 26 total | playbooks/xxe.md | 0 smaller reports unread; 1/27 off-topic; 26 <3 variants |
+| jwt | 16 | 16 (largest) | 11 | 0 (>=3) / 11 total | playbooks/jwt.md | 0 smaller reports unread; 5/16 off-topic; 11 <3 variants |
+| ssti | 12 | 12 (largest) | 8 | 0 (>=3) / 8 total | playbooks/ssti.md | 0 smaller reports unread; 4/12 off-topic; 8 <3 variants |
+| mobile | 69 | 69 (largest) | 60 | 0 (>=3) / 60 total | playbooks/mobile.md | 0 smaller reports unread; 9/69 off-topic; 60 <3 variants |
+| email-header | 28 | 28 (largest) | 15 | 2 (>=3) / 7 total | playbooks/email-header.md | 0 smaller reports unread; 13/28 off-topic; 5 <3 variants |
+| clickjacking | 100 | 100 (largest) | 87 | 3 (>=3) / 57 total | playbooks/clickjacking.md | 0 smaller reports unread; 13/100 off-topic; 54 <3 variants |
+| dos | 319 | 300 (largest) | 251 | 3 (>=3) / 237 total | playbooks/dos.md | 19 smaller reports unread; 49/300 off-topic; 234 <3 variants |

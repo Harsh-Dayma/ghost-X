@@ -1,6 +1,8 @@
 # Business logic flaws (business-logic) — testing playbook
 
 > Built for authorized testing only, from publicly disclosed HackerOne reports. Every claim traces to a report ID; open it for the full original write-up. Sources: classified/business-logic/ (85 reports; 85 largest read, 50 on-topic).
+>
+> **Stats:** 85 reports in folder | 85 read | 50 on-topic (58.8%) | Top variants: concurrent voting race condition (2), concurrent credit transfer balance bypass (1), concurrent team invitation duplicate action (1), subscription tier limit API bypass (1), concurrent voting limit race bypass (1) | Top surfaces: financial operations/credits/payouts (11), resource quotas/tier gates/trials (11), engagement metrics/voting/gamification (11), e-commerce pricing/checkout (5), multi-user collaboration/invitations (5).
 
 ## 1. What this test is trying to learn
 
@@ -28,9 +30,16 @@ Worth concentrated effort on any application handling stateful multi-step intera
 
 Skip deep business logic hunting on purely stateless, static informational websites with no transactional ledgers, user accounts, stateful workflows, quota allocations, or financial operations.
 
+Related chapters: check [access-control.md](access-control.md) for tier and privilege enforcement boundaries, [auth-bypass.md](auth-bypass.md) for OAuth and account-linking state transitions, and [idor.md](idor.md) when object ownership overlaps with collaboration or balance transfers.
+
 ## 3. What you need already
 
-An intercepting HTTP proxy (such as Burp Suite Professional or OWASP ZAP) configured to inspect, modify, and replay HTTP requests; concurrency testing tools capable of executing synchronized, parallel request bursts (such as Burp Repeater parallel send groups, Turbo Intruder with single-packet attack support, or custom Python/curl multithreaded scripts); at least two distinct user accounts across differing subscription tiers or roles (e.g. non-premium vs. premium tiers as in `672487`, multiple independent organization accounts for transfer testing as in `974892`, and group creator alongside invitee accounts as in `604534`, `1540969`); active test promotional codes, single-use vouchers, gift card tokens, referral links, or test invitation invites (`157996`, `759247`, `1460373`, `1540969`); test payment methods or sandbox merchant credentials where checkout testing is permitted (`682344`, `364843`); and browser developer tools to inspect client-side state transitions, hidden DOM inputs, and parameter serialization before network dispatch (`682344`, `218748`).
+- An intercepting HTTP proxy (such as Burp Suite Professional or OWASP ZAP) to inspect, modify, and replay HTTP requests.
+- Concurrency testing tools capable of synchronized, parallel request bursts (such as Burp Repeater parallel send groups, Turbo Intruder with single-packet attack support, or multithreaded Python/`curl` scripts).
+- At least two distinct user accounts across differing subscription tiers or roles: non-premium vs. premium tiers (`672487`), multiple independent organization accounts (`974892`), and group creator alongside invitee accounts (`604534`, `1540969`).
+- Active test promotional codes, single-use vouchers, gift card tokens, referral links, or test invitation invites (`157996`, `759247`, `1460373`, `1540969`).
+- Test payment methods or sandbox merchant credentials where checkout testing is permitted (`682344`, `364843`).
+- Browser developer tools to inspect client-side state transitions, hidden DOM inputs, and parameter serialization before network dispatch (`682344`, `218748`).
 
 ## 4. Where to look — surfaces ranked by how often the corpus supports them
 
@@ -46,71 +55,79 @@ Note: In `business-logic_summary.md`, 0 raw variants reach `>= 3` on-topic repor
 | 6 | Identity uniqueness, email subaddress normalization, & credential claims (4 reports) | Primary vs. OAuth email uniqueness checks, subaddressing/plus-alias normalization during registration, pending verification state checks, and GraphQL single-use credential claiming mutations | 224072, 246302, 2110030, 488985 |
 | 7 | Workflow state transitions, nonce-to-type bindings, & challenge token reuse (3 reports) | Multi-step workflow state validation, authorization nonce bindings across resource types, and single-use CAPTCHA challenge token consumption under parallel execution | 404323, 280914, 67562 |
 
+### How hunters actually found these
+
+- **Replaying single-use or quota-gated requests concurrently:** Hunters intercepted one-time actions—such as promo redemptions (`157996`, `331940`), onboarding surveys (`165570`), challenge flags (`454949`), GraphQL credential claims (`488985`), retest payouts (`429026`), group joins (`1540969`, `604534`), and voting or likes (`183837`, `146845`, `152717`, `1566017`)—and fired parallel bursts with Turbo Intruder, Intruder, or `curl` to beat non-atomic state updates.
+- **Depleting a quota to its ceiling, freeing one slot, and racing creations:** Rather than testing from zero, hunters filled a resource cap (such as the ten-folder limit in `3104355`), deleted or cancelled one item (`3104355`, `1460373`), and immediately issued concurrent creation or invitation requests to exceed the ceiling.
+- **Inspecting mobile API traffic and checkout payloads for client-trusted fields:** Hunters proxied Android app traffic (`672487`), order submission JSON (`364843`), and external payment gateway redirects (`682344`) to spot negative quantities, untrusted price parameters, or missing server-side tier checks hidden by the UI.
+- **Comparing parallel account flows and cross-currency rates for inconsistent rules:** Hunters compared payout-method creation against standard payment updates (`240083`), checked fixed EUR/USD prices against live FX rates (`1677155`), and tested email plus-addressing (`246302`) or OAuth linking across two accounts (`224072`) to expose mismatched uniqueness or verification checks.
+
 ## 5. Procedure
 
-**Step 1 — map business invariants, transactional ledgers, and trust boundaries.** Walk through normal business interactions while proxying traffic: place orders, apply promotional discounts, register test accounts, invite collaborators, adjust quotas, submit votes, and request payouts (`682344`, `157996`, `672487`, `1540969`, `146845`). Identify core business invariants:
-1. *Financial non-negativity*: order totals and line-item prices must remain strictly positive (`364843`, `1562515`);
-2. *Single-use constraints*: coupons, gift cards, credential claims, and verification tokens must execute exactly once per qualifying event (`157996`, `759247`, `488985`, `67562`);
-3. *Quota and tier ceilings*: free or lower-tier accounts must never exceed configured resource caps (`672487`, `1087188`, `3104355`);
+**Step 1 — Map business invariants, transactional ledgers, and trust boundaries.** Walk through normal business interactions while proxying traffic: place orders, apply promotional discounts, register test accounts, invite collaborators, adjust quotas, submit votes, and request payouts (`682344`, `157996`, `672487`, `1540969`, `146845`). Identify core business invariants:
+1. *Financial non-negativity*: order totals and line-item prices must remain strictly positive (`364843`, `1562515`).
+2. *Single-use constraints*: coupons, gift cards, credential claims, and verification tokens must execute once per qualifying event (`157996`, `759247`, `488985`, `67562`).
+3. *Quota and tier ceilings*: free or lower-tier accounts must never exceed configured resource caps (`672487`, `1087188`, `3104355`).
 4. *Identity and relationship uniqueness*: an account, group membership, vote, or reaction must exist at most once per user entity (`224072`, `1540969`, `146845`).
-Stop once every transactional endpoint and its governing business constraint are documented.
+Expected outcome: a complete inventory of transactional endpoints and their governing business rules. Stop once every transactional endpoint and its governing business constraint are documented.
 
-**Step 2 — test e-commerce pricing math, quantity parameters, and checkout integrity.** Intercept cart updates, order creation payloads, and checkout submission requests:
-1. *Negative quantities*: supply negative integer quantities (e.g. `-1`) on secondary items alongside desired full-price items in the cart JSON payload (`364843`). Verify whether the server-side pricing engine subtracts the negative value from the overall order total.
-2. *Quantity integer overflow*: submit extremely large quantity values near integer boundary limits (`1562515`) to observe whether arithmetic overflow wraps the total calculation to zero or a minimal payable amount.
-3. *Client-side price parameter tampering*: inspect order submission requests and payment initialization payloads for client-supplied price or total amount parameters (`218748`). Tamper with item amounts and observe whether backend systems recalculate authoritative catalog prices.
-4. *External payment gateway redirect tampering*: intercept the HTTP redirect or form POST forwarding the customer to an external payment processor (`682344`). Modify item price, shipping fees, or currency parameters in the redirect query string or hidden form inputs before forwarding to verify if the server cryptographically signs payment parameters.
-5. *Static multi-currency pricing arbitrage*: compare product prices across all supported checkout currencies against live foreign exchange rates (`1677155`) to determine whether static, un-synchronized conversion tables allow purchasing goods at significant unintended discounts.
-Stop when the backend strictly recalculates all order totals server-side from authoritative catalog prices and enforces signed payment parameters.
+**Step 2 — Test e-commerce pricing math, quantity parameters, and checkout integrity.** Intercept cart updates, order creation payloads, and checkout submission requests:
+1. *Negative quantities*: supply negative integer quantities (e.g. `-1`) on secondary items alongside full-price items in the cart JSON payload (`364843`). Check whether the server-side pricing engine subtracts the negative value from the order total.
+2. *Quantity integer overflow*: submit large quantity values near integer boundary limits (`1562515`) to check whether arithmetic overflow wraps the total to zero or a minimal payable amount.
+3. *Client-side price parameter tampering*: inspect order submission and payment initialization payloads for client-supplied price or total fields (`218748`). Tamper with item amounts to verify whether the backend recalculates authoritative catalog prices.
+4. *External payment gateway redirect tampering*: intercept the HTTP redirect or form POST forwarding the customer to an external payment processor (`682344`). Modify item price, shipping fees, or currency parameters before forwarding to verify whether the server signs payment parameters.
+5. *Static multi-currency pricing arbitrage*: compare product prices across supported checkout currencies against live foreign exchange rates (`1677155`) to check whether static conversion tables allow unintended discounts.
+Expected outcome: confirmation of whether pricing and payment amounts are computed and signed strictly server-side. Stop when the backend recalculates all order totals from authoritative catalog prices and enforces signed payment parameters.
 
-**Step 3 — probe promotional discounts, gift cards, loyalty rewards, and financial balance transfers.** Test financial balance and promotional discount endpoints for atomicity and limit enforcement:
-1. *Single-use promo codes and fee discounts*: apply a valid promotional code or fee waiver discount (`157996`, `1717650`, `1849626`). Capture the redemption request and replay it concurrently across multiple parallel threads using a single-packet engine or parallel HTTP bursts to test whether the discount applies multiple times before the redemption flag commits.
-2. *Gift card and token faucet redemption*: capture requests redeeming gift cards or claiming credit from token faucets (`759247`, `1438052`). Fire synchronized concurrent requests to verify whether the initial balance can be drawn down multiple times before being marked exhausted.
-3. *Promotional credits and loyalty bonus claims*: test new-user onboarding surveys, email-based loyalty rewards, or free domain entitlements (`165570`, `331940`, `2616045`). Replay the claim request concurrently to accumulate excess promotional account credits.
-4. *Inter-organization credit transfers and financial payouts*: test transferring balance or data credits between two controlled organization accounts (`974892`) or requesting financial withdrawals/payouts (`220445`, `429026`). Execute parallel transfer requests from the source account with insufficient balance for multiple transfers, checking whether concurrent requests bypass the balance check before deduction commits.
-5. *Payout profile workflow consistency*: compare the security controls on payout method creation against standard payment-method update flows (`240083`), checking whether critical controls such as password re-authentication or notification emails are omitted.
-Stop when every promotional, gift card, credit transfer, and payout workflow enforces strict transactional locking, atomic deductions, and consistent security controls.
+**Step 3 — Probe promotional discounts, gift cards, loyalty rewards, and financial balance transfers.** Test financial balance and promotional discount endpoints for atomicity and limit enforcement:
+1. *Single-use promo codes and fee discounts*: apply a valid promo code or fee waiver (`157996`, `1717650`, `1849626`). Replay the redemption request concurrently across parallel threads to test whether the discount applies multiple times before committing.
+2. *Gift card and token faucet redemption*: capture requests redeeming gift cards or claiming token faucet credit (`759247`, `1438052`). Fire synchronized parallel requests to test whether the balance can be drawn down multiple times before being marked exhausted.
+3. *Promotional credits and loyalty bonus claims*: test onboarding surveys, email-based loyalty rewards, or free domain entitlements (`165570`, `331940`, `2616045`). Replay the claim request concurrently to check for excess credit accumulation.
+4. *Inter-organization credit transfers and financial payouts*: test transferring balance between controlled organization accounts (`974892`) or requesting payouts (`220445`, `429026`). Execute parallel transfer requests with insufficient balance for multiple transfers to test whether concurrent requests bypass the balance check.
+5. *Payout profile workflow consistency*: compare payout method creation against standard payment-method updates (`240083`), checking whether re-authentication or notification emails are omitted.
+Expected outcome: verification that financial operations use atomic deductions, idempotency, and consistent verification controls. Stop when every promo, gift card, credit transfer, and payout workflow enforces strict transactional locking and atomic deductions.
 
-**Step 4 — audit subscription tier limits, resource quotas, seat limits, and trial provisioning.** Test boundary conditions on paid feature gates and capacity ceilings:
-1. *Mobile and direct API tier bypasses*: examine mobile application traffic or backend REST endpoints for feature configurations restricted in the web UI (`672487`). Test sending direct API updates (such as selecting premium cashback retailers or enabling advanced features) from a non-premium test account to verify server-side tier entitlement checks.
-2. *Concurrent free trial provisioning*: initiate a free trial on an eligible project or account (`1087188`). Intercept the trial creation request and replay it in parallel to see whether multiple concurrent trials are provisioned, multiplying quota allocations.
-3. *Quota race conditions via create-delete-create cycling*: create resources up to the configured quota ceiling (e.g. maximum ten folders as in `3104355`, store locations as in `413759`, or subdomains as in `395351`). Delete a single item to free one slot, then immediately send synchronized parallel creation requests to verify whether race conditions allow exceeding the ceiling.
-4. *Seat limit concurrency*: test adding team members or allocating seats (`1418419`, `176127`). Fire concurrent seat-allocation requests when only one seat remains to test whether seat capacity can be exceeded.
-5. *Invitation quota refund bypass*: on systems granting invitation quotas, send parallel invitation requests using a single remaining invite slot (`1460373`). Cancel sent invitations to test whether cancellation refunds unearned quota credits.
-6. *Account deletion retention promotions*: initiate an account deletion flow that offers retention incentives (e.g. three free premium days as in `1037430`). Send parallel claim requests to stack promotional extension periods.
-Stop when all resource creation, seat allocation, and trial provisioning endpoints enforce atomic transactional locks against authoritative subscription quotas.
+**Step 4 — Audit subscription tier limits, resource quotas, seat limits, and trial provisioning.** Test boundary conditions on paid feature gates and capacity ceilings:
+1. *Mobile and direct API tier bypasses*: inspect mobile app traffic or backend REST endpoints for features restricted in the web UI (`672487`). Send direct API updates from a non-premium account to verify server-side tier entitlement checks.
+2. *Concurrent free trial provisioning*: initiate a free trial on an eligible account (`1087188`). Replay the trial creation request in parallel to test whether multiple concurrent trials multiply quota allocations.
+3. *Quota race conditions via create-delete-create cycling*: fill resources up to the quota ceiling (e.g. ten folders in `3104355`, store locations in `413759`, or subdomains in `395351`). Delete one item to free a slot, then send parallel creation requests to test whether the ceiling can be exceeded.
+4. *Seat limit concurrency*: test adding team members or allocating seats (`1418419`, `176127`). Fire parallel seat-allocation requests when one seat remains to test whether capacity can be exceeded.
+5. *Invitation quota refund bypass*: on systems granting invitation quotas, send parallel invitations using one remaining slot (`1460373`). Cancel sent invitations to check whether cancellation refunds unearned quota credits.
+6. *Account deletion retention promotions*: initiate an account deletion flow offering retention incentives (e.g. three free premium days in `1037430`). Send parallel claim requests to test whether promotional extensions stack.
+Expected outcome: verification that quotas, seat counts, and tier entitlements hold under direct API calls and concurrent requests. Stop when all creation, seat allocation, and trial endpoints enforce atomic locks against authoritative quotas.
 
-**Step 5 — audit multi-user collaboration, invitations, and group membership concurrency.** Test multi-user onboarding and membership boundaries:
-1. *Concurrent group invitation joins*: generate a valid group or team invitation link (`1540969`, `604534`). Intercept the invitation join request from a secondary test account and replay it simultaneously across parallel connections using Turbo Intruder or a single-packet attack engine.
-2. *Duplicate membership verification*: inspect group rosters and database records to verify whether the user account appears multiple times within the same group or team (`1540969`, `604534`).
-3. *Removal and state corruption*: attempt to remove the duplicate membership through the leader or administrator account (`604534`). Verify whether duplicate records cause application errors, render the user unremovable, or corrupt permissions.
-4. *Concurrent team invitation creation*: test team invitation actions under concurrency (`1285538`, `1108291`) to verify whether duplicate pending invitations can be dispatched to the same recipient, bypassing invite limits or corrupting state.
-Stop when membership addition handlers enforce strict database uniqueness constraints and atomic concurrency locking per user and team.
+**Step 5 — Audit multi-user collaboration, invitations, and group membership concurrency.** Test multi-user onboarding and membership boundaries:
+1. *Concurrent group invitation joins*: generate a valid group or team invitation link (`1540969`, `604534`). Intercept the join request from a secondary test account and replay it across parallel connections.
+2. *Duplicate membership verification*: inspect group rosters to check whether the user account appears multiple times within the same group or team (`1540969`, `604534`).
+3. *Removal and state corruption*: attempt to remove the duplicate membership as an administrator (`604534`). Check whether duplicate records trigger errors, render the user unremovable, or corrupt permissions.
+4. *Concurrent team invitation creation*: test team invitation actions under concurrency (`1285538`, `1108291`) to verify whether duplicate pending invitations can be dispatched to the same recipient.
+Expected outcome: confirmation of whether membership and invitation handlers prevent duplicate records per user and team. Stop when membership handlers enforce strict database uniqueness constraints and atomic locking.
 
-**Step 6 — evaluate voting controls, social engagement counters, and gamification challenge submissions.** Test counters and scoring mechanisms for race conditions and integrity flaws:
-1. *Single-vote concurrency bypass*: identify voting, upvoting, or rating endpoints (`146845`, `183837`). Capture the vote submission request and replay it concurrently across parallel threads from a single account to verify whether multiple votes are registered before vote state persists.
-2. *Vote toggle and state reset manipulation*: on voting systems allowing vote toggling (e.g. switching between upvote and downvote as in `152717`), submit an opposite vote to reset eligibility, then immediately dispatch concurrent duplicate votes to corrupt vote counts or force counters into negative values.
-3. *Social likes, follows, and feedback counters*: test comment likes (`1409913`), user directory likes (`1566017`), user follow actions (`927384`), reaction buttons (`474021`, `996141`), and article helpfulness feedback (`109485`, `1132171`). Replay requests concurrently to determine whether counters can be arbitrarily inflated from a single user account.
-4. *Gamification challenge flag scoring*: solve a challenge or complete a scored activity (`454949`). Intercept the flag submission or completion request and replay it concurrently to verify whether the backend credits points repeatedly, allowing rapid rank escalation or unauthorized access to private invitations.
-Stop when every voting, rating, like, follow, and challenge submission endpoint enforces atomic check-and-mark state transitions and database uniqueness constraints.
+**Step 6 — Evaluate voting controls, social engagement counters, and gamification challenge submissions.** Test counters and scoring mechanisms for race conditions and integrity flaws:
+1. *Single-vote concurrency bypass*: identify voting, upvoting, or rating endpoints (`146845`, `183837`). Replay the vote request concurrently from one account to test whether multiple votes register before state persists.
+2. *Vote toggle and state reset manipulation*: on systems allowing vote toggling (e.g. switching between upvote and downvote in `152717`), submit an opposite vote to reset eligibility, then fire parallel duplicate votes to test for negative or corrupted totals.
+3. *Social likes, follows, and feedback counters*: test comment likes (`1409913`), directory likes (`1566017`), user follows (`927384`), reaction buttons (`474021`, `996141`), and article helpfulness feedback (`109485`, `1132171`) under concurrency.
+4. *Gamification challenge flag scoring*: solve a challenge (`454949`), intercept the flag submission request, and replay it concurrently to test whether points credit repeatedly.
+Expected outcome: verification that voting, reaction, and scoring counters enforce one-action-per-user invariants. Stop when every engagement and scoring endpoint enforces atomic check-and-mark transitions and uniqueness constraints.
 
-**Step 7 — test identity uniqueness, email subaddressing canonicalization, and credential claims.** Audit account lifecycle and credential distribution boundaries:
-1. *Cross-identity and OAuth email collisions*: create two test accounts (`224072`). Link a third-party OAuth provider sharing a single email to the first account, remove the original primary address, and repeat the linking flow on the second account. Verify whether missing global uniqueness enforcement allows two active accounts to share an identical email address, inducing login state confusion.
-2. *Email subaddressing and alias canonicalization*: register accounts using email plus-addressing (e.g. `user+alias@target.com` as in `246302`). Test whether the application treats subaddress aliases as unique accounts for registration while downstream services treat them identically, allowing bypass of per-user limits or promo restrictions.
-3. *Concurrent credential claims*: on platforms distributing access credentials (such as private program credentials via GraphQL mutations as in `488985`), capture the claim mutation and replay it concurrently across parallel threads to test whether multiple distinct credential sets can be claimed against a single invitation.
-4. *Pending verification check races*: test multi-step registration or identity verification workflows (`2110030`) by submitting concurrent requests during verification checks to bypass intermediate gatekeeping.
-Stop when identity records enforce global canonicalized uniqueness across primary and federated identities, and single-use claim workflows are strictly synchronized.
+**Step 7 — Test identity uniqueness, email subaddressing canonicalization, and credential claims.** Audit account lifecycle and credential distribution boundaries:
+1. *Cross-identity and OAuth email collisions*: create two test accounts (`224072`). Link a third-party OAuth provider sharing an email to the first account, remove the original primary address, and repeat linking on the second account to test for shared-email collisions.
+2. *Email subaddressing and alias canonicalization*: register accounts using email plus-addressing (e.g. `user+alias@target.com` as in `246302`). Check whether the app treats aliases as distinct accounts while downstream services treat them as identical.
+3. *Concurrent credential claims*: on platforms distributing access credentials (such as GraphQL mutations in `488985`), replay the claim mutation concurrently to test whether multiple credential sets can be claimed from one invitation.
+4. *Pending verification check races*: test multi-step registration or verification workflows (`2110030`) with concurrent requests during verification checks to bypass intermediate gatekeeping.
+Expected outcome: confirmation that identity records enforce canonicalized uniqueness and single-use claim synchronization. Stop when primary and federated identities enforce global canonicalized uniqueness and claim workflows are synchronized.
 
-**Step 8 — probe multi-step workflow transitions, nonce-type bindings, and challenge token invalidation.** Review state machines and authorization bindings:
-1. *Authorization nonce and resource type binding*: test endpoints that accept an authorization nonce alongside a submitted item type (`404323`). Generate a valid nonce for a low-privileged post or resource type, then swap the type parameter to a restricted or privileged type in the final submission request to verify whether the nonce is cryptographically bound to the specific resource type.
-2. *Workflow state privilege escalation*: trace multi-phase approval or provisioning workflows (`280914`). Directly invoke intermediate or terminal state transitions out of sequence to determine whether the server verifies prerequisites before applying state updates.
-3. *CAPTCHA challenge token concurrency*: complete a CAPTCHA challenge and intercept the submission request containing the solved challenge token (`67562`). Replay the request concurrently across parallel threads to verify whether the CAPTCHA token is atomically invalidated on first consumption or can be reused across concurrent submissions.
-Stop when all workflow nonces are strictly bound to resource attributes, state transitions require verified prerequisite states, and challenge tokens are invalidated atomically upon consumption.
+**Step 8 — Probe multi-step workflow transitions, nonce-type bindings, and challenge token invalidation.** Review state machines and authorization bindings:
+1. *Authorization nonce and resource type binding*: test endpoints accepting an authorization nonce alongside an item type (`404323`). Generate a nonce for a low-privileged resource type, then swap the type parameter to a restricted type in the final request.
+2. *Workflow state privilege escalation*: trace multi-phase approval or provisioning workflows (`280914`). Invoke intermediate or terminal state transitions out of sequence to test whether prerequisites are verified.
+3. *CAPTCHA challenge token concurrency*: complete a CAPTCHA challenge and intercept the submission containing the solved token (`67562`). Replay the request concurrently to test whether the token is atomically invalidated on first use.
+Expected outcome: verification that workflow state machines bind nonces to target types, enforce prerequisite states, and invalidate tokens atomically. Stop when all nonces, state transitions, and challenge tokens enforce strict server-side binding and atomic invalidation.
 
-**Step 9 — verify business impact, state persistence, and financial reconciliation before reporting.** Before writing up a finding, verify that the observed anomaly represents a real, persistent violation of business rules:
-1. *Verify database state*: reload the affected resource, cart, or account profile in a clean browser session to confirm that the manipulated state (e.g. negative balance, duplicate membership, extra quota) persisted on the server rather than appearing only in an ephemeral response (`1540969`, `604534`, `3104355`).
-2. *Test reversibility and lifecycle impacts*: check whether the manipulated state causes unrecoverable application errors, such as making a group member unremovable (`604534`) or corrupting vote totals into negative territory (`152717`).
-3. *Evaluate business risk*: document the precise business loss (monetary theft, unpaid feature consumption, reputation inflation, or account confusion) to present a clear, non-theoretical impact assessment.
+**Step 9 — Verify business impact, state persistence, and financial reconciliation before reporting.** Confirm that any observed anomaly represents a persistent violation of business rules:
+1. *Verify database state*: reload the affected resource, cart, or profile in a clean browser session to confirm that the manipulated state persisted on the server (`1540969`, `604534`, `3104355`).
+2. *Test reversibility and lifecycle impacts*: check whether the manipulated state causes unrecoverable errors, such as an unremovable group member (`604534`) or negative vote totals (`152717`).
+3. *Evaluate business risk*: document the concrete business loss (monetary theft, unpaid feature consumption, reputation inflation, or account confusion).
+Expected outcome: verified, non-theoretical proof of persistent business rule violation and its concrete impact. Stop once you have confirmed persistent server-side state corruption and documented the concrete business impact.
 
 ## 6. How to prove it
 
@@ -130,20 +147,22 @@ Collect the minimal, non-destructive proof that demonstrates an unhandled busine
 
 ## 8. What the read reports teach, in one line each
 
-- 488985 — claiming program credentials via GraphQL mutations without synchronization allows replaying the mutation to obtain duplicate credential sets.
-- 682344 — failing to cryptographically sign payment redirect parameters lets customers lower line-item prices and shipping fees in transit.
-- 1540969 — invitation join endpoints lacking database uniqueness constraints allow concurrent requests to create multiple active group memberships for one user.
-- 364843 — submitting secondary order items with negative quantities causes server-side pricing calculations to subtract cost from the total payable amount.
-- 604534 — racing group join requests creates duplicate memberships that break administrative member-removal logic and corrupt roster state.
-- 1087188 — trial provisioning handlers lacking per-account concurrency locking allow parallel requests to claim multiple trials and multiply resource quotas.
-- 3104355 — freeing a single quota slot and firing concurrent creation requests bypasses maximum workspace folder limits before checks commit.
-- 454949 — replaying solved challenge flag submissions in parallel credits points repeatedly to artificially escalate rank and unlock private invitations.
-- 429026 — executing concurrent retest confirmation requests generates duplicate financial payouts due to non-idempotent payout state transitions.
-- 146845 — popular report upvoting endpoints lacking atomic transaction locks allow multi-threaded replays to register multiple votes from a single account.
-- 152717 — toggling vote eligibility and immediately firing concurrent duplicate votes corrupts vote counts and drives opposite vote totals into negative values.
-- 224072 — failing to enforce global email uniqueness across primary records and third-party OAuth links allows two accounts to share a single email address.
-- 165570 — submitting onboarding survey completion requests concurrently awards promotional account credit multiple times to a single team.
-- 157996 — coupon redemption handlers lacking transactional uniqueness locks allow single-use discount codes to be redeemed across parallel connections.
+| Report ID | Severity | Variant | One-line lesson |
+|---|---|---|---|
+| 364843 | critical | negative item quantity price manipulation | Missing server-side validation rejecting non-positive item quantities and verifying order totals independently. |
+| 429026 | medium | concurrent retest confirmation duplicate payout | Missing idempotency or atomic state-transition locking when confirming retests and issuing payouts. |
+| 3104355 | medium | parallel folder limit bypass race | Missing atomic locking or transactional quota enforcement during folder creation. |
+| 488985 | low | concurrent GraphQL credential claim | Missing synchronization or atomic uniqueness enforcement on the credential-claiming mutation per user and program. |
+| 1540969 | low | concurrent group invitation join | Missing database uniqueness constraint or concurrency lock to prevent duplicate group membership records for the same user. |
+| 454949 | low | duplicate flag submission race condition | Missing atomic check-and-mark or database uniqueness enforcement on per-user flag submissions. |
+| 1087188 | low | parallel free trial quota bypass | Missing atomic locking or per-account uniqueness check during trial provisioning. |
+| 604534 | low | parallel group join race condition | Missing atomicity and uniqueness enforcement when adding a user to a group. |
+| 224072 | none | account email uniqueness logic flaw | Missing global email uniqueness enforcement across primary email records and third-party OAuth identity associations during account updates. |
+| 682344 | n/a | client-side payment parameter tampering | Missing server-side integrity verification or signed payment parameters before redirecting the user to the external payment processor. |
+| 146845 | n/a | concurrent voting race condition | Missing atomic locking or database uniqueness constraint to prevent concurrent vote requests from the same account. |
+| 152717 | n/a | concurrent voting race condition | Missing atomic transaction locking or server-side uniqueness checks on per-user vote state updates. |
+| 157996 | n/a | coupon redemption race condition | The coupon redemption handler lacked atomic locking or transactional uniqueness checks to prevent concurrent redemptions of the same code. |
+| 165570 | n/a | promotional credit race condition | Missing atomic locking or idempotency check to ensure onboarding survey credit is awarded only once per team. |
 
 Full originals: https://hackerone.com/reports/<id> for each ID above.
 

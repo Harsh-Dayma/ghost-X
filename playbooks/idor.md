@@ -1,14 +1,18 @@
 # Insecure direct object reference (IDOR) — testing playbook
 
-> Built for authorized testing only, from publicly disclosed HackerOne reports. Every claim traces to a report ID; open it for the full original write-up. Sources: classified/idor/ (216 reports; 216 largest read, 187 on-topic).
+> Built for authorized testing only, from publicly disclosed HackerOne reports. Every claim traces to a report ID; open it for the full original write-up.
+>
+> **Corpus stats (`classified/idor/`):** 216 reports in folder | 216 read (100%) | 187 on-topic (86.6%) | Top variants: REST endpoint object ID manipulation (6), REST path user ID manipulation (2), query parameter object ID manipulation (2), GraphQL mutation object ID manipulation (2), POST parameter user ID manipulation (2) | Top surfaces: REST / API path identifiers, POST/JSON/form bodies, file/attachment/export endpoints, GraphQL node IDs, multi-tenant/cross-feature references.
 
 ## 1. What this test is trying to learn
-``````````````````````````````
+
 Whether any client-supplied object, user, tenant, or parent/child reference — in a URL path segment, query parameter, POST/JSON/multipart body, hidden form field, GraphQL query/mutation or global node ID, redirect response, or server controller action — lets an unauthenticated caller or a lower-privileged/cross-tenant session read, modify, link, clone, export, or delete resources belonging to another user, team, organization, or unpublished state. The end state you are ruling in or out: missing or mismatched server-side object-level, tenant-level, or state-level authorization on direct references.
 
 ## 2. When to run it
 
-Worth concentrated effort on every multi-user, multi-tenant, or stateful web application and API, especially when the target exposes: REST or RPC endpoints taking numeric, UUID, username, or slug identifiers; GraphQL APIs using node/global IDs; file, image, PDF, screenshot, or CSV export/download handlers; cross-resource linking features (boards, labels, epics, shared groups, comments); role-scoped organization/team workspaces; or password-reset, ticket, and enrollment workflows returning metadata. Skip deep IDOR hunting only on purely static public content with no user-owned state, private visibility tiers, or object-referencing endpoints.
+Worth concentrated effort on every multi-user, multi-tenant, or stateful web application and API. Focus on targets exposing REST or RPC endpoints taking numeric, UUID, username, or slug identifiers; GraphQL APIs using node/global IDs; file, image, PDF, screenshot, or CSV export/download handlers; cross-resource linking features (boards, labels, epics, shared groups, comments); role-scoped organization workspaces; or password-reset, ticket, and enrollment workflows returning metadata. Skip deep IDOR hunting only on purely static public content with no user-owned state, private visibility tiers, or object-referencing endpoints.
+
+Related playbooks: pair this with [access-control.md](access-control.md) for role and privilege boundaries, [graphQL.md](graphQL.md) for GraphQL resolver authorization, and [info-disclosure.md](info-disclosure.md) when object references leak PII or metadata.
 
 ## 3. What you need already
 
@@ -28,23 +32,31 @@ Note: In `idor_summary.md`, `REST endpoint object ID manipulation` is the sole r
 | 6 | Multi-tenant, cross-organization, & cross-feature references | Requests where the server validates caller authority on a primary container (program, organization, store, board, restaurant) but fails to bind a secondary object ID (swag, label, photo, comment, invitation, parent epic) to that container or retains access across features after role revocation | 154410, 1410498, 888729, 1892200, 131210, 717729, 717716, 162147, 439729, 404797, 2487889, 293299, 1063022, 1137819, 1116387, 194594, 879960, 1102365, 228383 |
 | 7 | Unauthenticated & sequentially enumerable ID endpoints | Endpoints accepting sequential IDs without an authenticated session or rate limiting (conversation views, user operations, password-reset lookups, registration file retrieval, public profile/UUID lookups) | 265284, 293490, 1048540, 847185, 2623715, 498351, 1627974, 2528293, 751577, 1966006, 1592596, 254151, 1848176 |
 
+### How hunters actually found these
+
+- **Comparing web UI denials against background API/RPC traffic:** Researchers captured background AJAX, REST, and framework RPC calls in a proxy while using normal UI flows and found endpoints returning data even when the web UI redirected or blocked access (`172545`, `2950536`, `2623715`, `1118638`).
+- **Harvesting internal IDs from page source and public URLs:** Researchers inspected HTML source metadata, featured media URLs, and group or profile pages to extract internal IDs or UUIDs, then replayed them in edit, delete, or linking requests (`1892200`, `308610`, `1608735`, `974222`).
+- **Decoding and incrementing GraphQL global IDs and sequential counters:** Researchers spotted base64-encoded GraphQL node IDs wrapping sequential integers, or static tokens paired with sequential counters in URLs, and re-encoded or incremented adjacent test IDs (`1501611`, `2528293`, `469372`, `1085782`).
+- **Swapping self-references, usernames, and secondary IDs across two test accounts or tenants:** Researchers created two accounts, stores, or organizations, replaced `/me` or their own username/ID with the second account's identifier, and tested whether child IDs (swag, labels, parent epics) were bound to the primary container (`2524562`, `1093908`, `853130`, `717729`, `131210`).
+- **Re-testing object access after role revocation or without authentication:** Researchers revoked a member's access from one section and checked whether prior comments or objects stayed editable through another authorized endpoint, or probed unauthenticated lookup/operations endpoints with sequential IDs (`154410`, `1048540`, `847452`).
+
 ## 5. Procedure
 
-**Step 1 — set up two test accounts, tenants, and baseline traffic.** Create two separate user accounts (Account A and Account B), and where multi-tenant or role features exist, create two separate organizations/groups/stores (`853130`, `888729`, `1892200`) plus a restricted/read-only or revoked staff role (`888729`, `154410`, `835005`). Populate owned objects (profiles, images, attachments, boards, tickets, reports) in Account A and capture every UI, background AJAX, API, and framework RPC call in your proxy (`172545`, `2950536`). Also inspect page HTML source, public media URLs, and client-side JavaScript bundles for hidden IDs or unreleased mutations (`974222`, `1608735`, `308610`, `2218334`). Stop once every resource type in scope has a recorded create/read/update/delete request from Account A.
+**Step 1 — set up two test accounts, tenants, and baseline traffic.** Create two separate user accounts (Account A and Account B). Where multi-tenant or role features exist, create two separate organizations/groups/stores (`853130`, `888729`, `1892200`) plus a restricted/read-only or revoked staff role (`888729`, `154410`, `835005`). Populate owned objects in Account A and capture every UI, AJAX, API, and RPC call in your proxy (`172545`, `2950536`). Inspect page HTML, public media URLs, and client-side JS bundles for hidden IDs or unreleased mutations (`974222`, `1608735`, `308610`, `2218334`). Expected outcome: a complete proxy inventory of object-referencing requests and hidden IDs. Stop once every resource type in scope has a recorded create/read/update/delete request from Account A.
 
-**Step 2 — test REST paths, background APIs, and publication-state checks.** Replay Account A's REST GET, POST, PUT, and DELETE requests using Account B's session (`1608735`, `853130`, `1627974`, `819807`). Check whether endpoints that redirect or block access in the web UI still return JSON or object data when called directly via the underlying API (`172545`, `661978`), and test non-numeric path identifiers such as usernames, scorecard names, or `me`/self-reference segments (`2524562`, `1472721`, `1093908`). Test unpublished or draft object IDs alongside active ones (`172545`). Stop when every path-level resource and user endpoint has been tested cross-account.
+**Step 2 — test REST paths, background APIs, and publication-state checks.** Replay Account A's REST GET, POST, PUT, and DELETE requests using Account B's session (`1608735`, `853130`, `1627974`, `819807`). Check whether endpoints that redirect or block in the web UI still return JSON or object data when called directly via the API (`172545`, `661978`). Test non-numeric path identifiers such as usernames, scorecard names, or `me`/self-reference segments (`2524562`, `1472721`, `1093908`), as well as unpublished or draft object IDs (`172545`). Expected outcome: confirmation of whether path-level authorization blocks cross-account and draft access. Stop when every path-level resource and user endpoint has been tested cross-account.
 
-**Step 3 — test query-string parameters and inspect redirect responses.** For every GET request carrying an identifier in the query string — profile editors (`966949`), calendar status calls (`797685`), photo/image viewers (`404797`, `906907`), or document/PDF endpoints (`1085782`) — substitute Account B's identifier from Account A's session. Do not stop at HTTP status codes: inspect the full body of `302` redirect responses, because misconfigured handlers can embed the target PDF or record in the redirect body (`1085782`). Where a secondary random parameter pairs with a sequential ID, check its entropy and rate limiting (`498351`). Stop when all query-parameterized object lookups are verified.
+**Step 3 — test query-string parameters and inspect redirect responses.** Substitute Account B's identifier from Account A's session in every GET query string — profile editors (`966949`), calendar status calls (`797685`), photo/image viewers (`404797`, `906907`), and document/PDF endpoints (`1085782`). Inspect the full body of `302` redirect responses rather than stopping at HTTP status codes, because misconfigured handlers can embed the target PDF or record in the redirect body (`1085782`). Where a secondary random parameter pairs with a sequential ID, check its entropy and rate limiting (`498351`). Expected outcome: verification that query-parameter lookups and redirect bodies do not leak foreign objects. Stop when all query-parameterized object lookups are verified.
 
-**Step 4 — swap IDs inside POST, JSON, multipart, and hidden form bodies.** Intercept form saves, AJAX POSTs, and JSON API calls, and mutate target IDs in form fields (`974222`, `1690044`), multipart bodies (`2586662`), JSON keys (`245872`, `297751`), and AJAX parameters (`783708`, `91599`, `2213900`, `262661`). Also test client-supplied permission or visibility flags alongside container IDs (`308610`). Stop once all body-carried identifiers have been tested for session ownership.
+**Step 4 — swap IDs inside POST, JSON, multipart, and hidden form bodies.** Intercept form saves, AJAX POSTs, and JSON API calls. Mutate target IDs in form fields (`974222`, `1690044`), multipart bodies (`2586662`), JSON keys (`245872`, `297751`), and AJAX parameters (`783708`, `91599`, `2213900`, `262661`). Also test client-supplied permission or visibility flags alongside container IDs (`308610`). Expected outcome: confirmation that server handlers bind body-carried IDs and permission flags to the authenticated session. Stop once all body-carried identifiers have been tested for session ownership.
 
-**Step 5 — decode and replay GraphQL queries, mutations, and global node IDs.** Inspect every GraphQL query (`2528293`, `2207248`) and mutation (`587687`, `1661113`, `2122671`, `2139190`, `2218334`). Base64-decode opaque node/global IDs (`1501611`, `1969141`, `717716`) to see if they encode a predictable type prefix and sequential integer; re-encode adjacent test IDs belonging to your second test account/program and replay both read and write operations. Stop when every GraphQL resolver accepting an ID argument enforces object-level authorization.
+**Step 5 — decode and replay GraphQL queries, mutations, and global node IDs.** Inspect every GraphQL query (`2528293`, `2207248`) and mutation (`587687`, `1661113`, `2122671`, `2139190`, `2218334`). Base64-decode opaque node/global IDs (`1501611`, `1969141`, `717716`) to check for a predictable type prefix and sequential integer. Re-encode adjacent test IDs belonging to your second test account/program and replay both read and write operations. Expected outcome: verification that every GraphQL resolver validates ownership and scope on decoded node IDs. Stop when every GraphQL resolver accepting an ID argument enforces object-level authorization.
 
-**Step 6 — probe file downloads, attachment cloning, and batch export arrays.** Test image URLs for cross-account viewing and unstripped EXIF metadata (`906907`), CSV/report exports for path ID swapping (`1118638`), and array-based export endpoints by mixing one authorized ID with one unauthorized ID to see if headers or schemas leak (`510759`). For frameworks with server-side RPC actions, test attachment-cloning or linking actions that bind an arbitrary file/record ID to an attacker-controlled parent record (`2950536`), and test unauthenticated registration or file-pickup endpoints (`2623715`, `429000`). Stop when file, media, and export boundaries isolate records per owner.
+**Step 6 — probe file downloads, attachment cloning, and batch export arrays.** Test image URLs for cross-account viewing and unstripped EXIF metadata (`906907`), and CSV/report exports for path ID swapping (`1118638`). Probe array-based export endpoints by mixing one authorized ID with one unauthorized ID to see if headers or schemas leak (`510759`). For server-side RPC actions, test attachment-cloning or linking actions that bind an arbitrary file/record ID to an attacker-controlled parent record (`2950536`), plus unauthenticated registration or file-pickup endpoints (`2623715`, `429000`). Expected outcome: assurance that file, media, and export handlers isolate records per owner. Stop when file, media, and export boundaries isolate records per owner.
 
-**Step 7 — test multi-tenant, cross-feature, and secondary-reference bindings.** Whenever a request carries *two* identifiers — e.g., an authorized program/organization/board/restaurant ID plus a child object ID like a swag record (`717729`), label (`439729`, `162147`), photo (`404797`), invitation (`888729`), parent epic (`1892200`), or review/bounty report (`262661`, `293299`) — supply your own authorized container ID with your second test tenant's child ID. Separately, revoke a staff/member role from one feature and test whether prior comments or objects can still be edited or deleted via a different authorized feature (`154410`), or whether an organization search/admin endpoint filters by membership (`2487889`, `1410498`). Stop when every cross-resource and role-transition boundary holds.
+**Step 7 — test multi-tenant, cross-feature, and secondary-reference bindings.** Supply your own authorized container ID alongside your second test tenant's child ID whenever a request carries *two* identifiers — e.g., a program/organization/board/restaurant ID plus a swag record (`717729`), label (`439729`, `162147`), photo (`404797`), invitation (`888729`), parent epic (`1892200`), or review/bounty report (`262661`, `293299`). Separately, revoke a staff/member role from one feature and test whether prior comments or objects remain editable via a different authorized feature (`154410`), or whether organization search/admin endpoints filter by membership (`2487889`, `1410498`). Expected outcome: confirmation that secondary references and revoked roles cannot cross tenant or feature boundaries. Stop when every cross-resource and role-transition boundary holds.
 
-**Step 8 — check unauthenticated access and identifier predictability.** Strip authentication cookies/tokens from endpoints that returned data in Steps 2–6 to identify completely unauthenticated object endpoints (`265284`, `2623715`, `1048540`, `429000`). Test password-reset and lookup flows with unowned test IDs to see if owner emails or PII appear in JSON responses (`293490`, `847185`), and verify whether exposed UUIDs or sequential IDs are leakable via public URLs, page source, or search (`1608735`, `1592587`, `2487889`). Stop when all unauthenticated and enumerable object endpoints are cataloged.
+**Step 8 — check unauthenticated access and identifier predictability.** Strip authentication cookies and tokens from endpoints that returned data in Steps 2–6 to identify completely unauthenticated object endpoints (`265284`, `2623715`, `1048540`, `429000`). Test password-reset and lookup flows with unowned test IDs to see if owner emails or PII appear in JSON responses (`293490`, `847185`). Verify whether exposed UUIDs or sequential IDs are leakable via public URLs, page source, or search (`1608735`, `1592587`, `2487889`). Expected outcome: a complete list of unauthenticated or enumerable object endpoints. Stop when all unauthenticated and enumerable object endpoints are cataloged.
 
 ## 6. How to prove it
 
@@ -60,50 +72,48 @@ Present the minimal non-destructive proof between two accounts or tenants you co
 
 ## 8. What the read reports teach, in one line each
 
-- 2950536 — server-side attachment-cloning RPC actions can re-link arbitrary victim record IDs to an attacker's contact for download.
-- 172545 — background product bundle APIs can leak unlisted items even when the web UI redirects unauthorized users.
-- 1892200 — REST parent-reference linking checks caller access on the child group but not on the referenced parent epic ID.
-- 469372 — pairing a static identifier with a sequential counter lets attackers predict browser security warning override links.
-- 2528293 — incrementing global model identifiers in a GraphQL registry query leaks models from private projects.
-- 308610 — trusting client-supplied group, forum, and moderation flags on comment endpoints exposes deleted and restricted comments.
-- 131210 — project group-sharing POST requests that accept an unverified target group ID expose private group repos and issues.
-- 1118638 — CSV quiz-report export endpoints fail to match the numeric user ID in the GET path against the authenticated session.
-- 717729 — GraphQL mutations checking permissions on a caller-supplied sandbox program ID can still mutate another program's swag ID.
-- 1661113 — querying a target's username via GraphQL reveals profile social link IDs that the update mutation modifies without ownership checks.
-- 717716 — GraphQL team lookup scoped to any *visible* team lets non-managers toggle another program's VPN gateway suspension state.
-- 439729 — board update PUT requests accept arbitrary private label IDs in the label ID array without project/group access checks.
-- 154410 — revoking a staff member's order access fails if comment update/delete endpoints accept order comment IDs from another authorized section.
-- 1085782 — a `302` redirect response can still embed the unauthorized target user's shot-record PDF inside the redirect body.
-- 1501611 — base64-encoding sequential numeric scope IDs into GraphQL global IDs fails when the archive mutation omits authorization.
-- 1608735 — profile and image IDs exposed inside public featured media URLs allow unauthorized deletion via the DELETE API.
-- 262661 — substituting a target hacker's username in a team review POST request posts arbitrary feedback and leaks report titles.
-- 853130 — testing across two separate stores reveals missing tenant ownership validation on numeric plugin settings IDs in POST paths.
-- 966949 — relying on unguessable location IDs in GET query parameters fails when IDs leak or brute-force without session checks.
-- 1627974 — trailing numeric company IDs in a GET deletion endpoint allow vendor accounts to enumerate and delete any company.
-- 1592587 — combining a target user's public profile UUID with iterated numeric skill IDs deletes their assessment badges via DELETE API.
-- 162147 — board list creation binds a label ID from an unrelated private repository, leaking its label title and description.
-- 1969141 — decoding, incrementing, and re-encoding base64 GraphQL campaign IDs lets attackers modify other programs' campaigns.
-- 587687 — GraphQL folder rename mutations fail to confirm that the supplied project identifier belongs to the caller's session.
-- 783708 — substituting another user's numeric ID in a course enrollment POST request enrolls the victim and leaks enrollment metadata.
-- 498351 — a sequential ticket ID paired with a 4-digit random code in a query string falls to simple brute-forcing without session checks.
-- 1410498 — comment curation POST endpoints missing tenant/ownership checks expose buyer PII while toggling foreign comment visibility.
-- 2586641 — swapping numeric user IDs in shared contact-info URL paths reads another user's profile details.
-- 265284 — unauthenticated AJAX conversation view endpoints accepting incremental numeric IDs leak private administrator-only comments.
-- 293490 — merchant password-reset POST endpoints accepting arbitrary restaurant IDs return the owner's email address in JSON.
-- 510759 — submitting an unauthorized report ID alongside an owned ID in a CSV export array leaks custom field attribute IDs in headers.
-- 2487889 — JSON search endpoints filtering by a caller-supplied organization ID and single-digit query leak private report titles and states.
-- 2218334 — monitoring client JS for unreleased UI/GraphQL mutations uncovers conversation-destroy operations missing ownership checks.
-- 888729 — swapping an organization's invitation UUID into another organization's delete request lets a read-only user remove members.
-- 797685 — calendar status API query parameters reveal user IDs and analytics integration status across separate accounts.
-- 906907 — swapping image URL parameters views other users' uploaded images while unstripped EXIF metadata leaks GPS coordinates.
-- 661978 — comparing web UI denial against direct API calls exposes restricted polls via the poll-info API parameter.
-- 245872 — substituting numeric site IDs in JSON build-restart requests triggers unauthorized website builds across accounts.
-- 1472721 — scorecard management URLs keyed by scorecard name allow a second account to read, edit, and reassign permissions.
-- 974222 — harvesting a blog ID from page source and replacing the hidden form field on save overwrites another user's website details.
-- 91599 — modifying the ticket number parameter in an AJAX reply POST posts comments onto arbitrary users' support tickets.
-- 2139190 — report-locking GraphQL mutations fail to verify caller authority over the supplied public report node ID.
-- 293299 — substituting external published report IDs into a demo program's bounty-award flow infers program balance via validation errors.
-- 819807 — replacing the path device ID in a remote-wipe request marks another user's registered device for wiping.
+| Report ID | Severity | Variant | One-line lesson |
+|---|---|---|---|
+| 2487889 | critical | Organization ID search endpoint bypass | JSON search endpoints filtering by a caller-supplied organization ID leak private report titles and states. |
+| 2950536 | critical | Server controller object cloning bypass | Server-side attachment-cloning RPC actions can re-link arbitrary victim record IDs to an attacker's contact for download. |
+| 265284 | critical | Unauthenticated conversation ID object enumeration | Unauthenticated AJAX conversation view endpoints accepting incremental numeric IDs leak private administrator-only comments. |
+| 1085782 | critical | redirect response object ID leak | A `302` redirect response can still embed the unauthorized target user's shot-record PDF inside the redirect body. |
+| 1410498 | high | Comment curation numeric ID manipulation | Comment curation POST endpoints missing tenant/ownership checks expose buyer PII while toggling foreign comment visibility. |
+| 1969141 | high | GraphQL global ID mutation bypass | Decoding, incrementing, and re-encoding base64 GraphQL campaign IDs lets attackers modify other programs' campaigns. |
+| 1501611 | high | GraphQL global object ID manipulation | Base64-encoding sequential numeric scope IDs into GraphQL global IDs fails when the archive mutation omits authorization. |
+| 1661113 | high | GraphQL object ID write bypass | Querying a target's username via GraphQL reveals profile social link IDs that the update mutation modifies without ownership checks. |
+| 888729 | high | REST endpoint object ID manipulation | Swapping an organization's invitation UUID into another organization's delete request lets a read-only user remove members. |
+| 1472721 | high | URL path object name manipulation | Scorecard management URLs keyed by scorecard name allow a second account to read, edit, and reassign permissions. |
+| 974222 | high | form hidden field ID manipulation | Harvesting a blog ID from page source and replacing the hidden form field on save overwrites another user's website details. |
+| 906907 | high | image URL parameter ID manipulation | Swapping image URL parameters views other users' uploaded images while unstripped EXIF metadata leaks GPS coordinates. |
+| 819807 | high | remote wipe device ID manipulation | Replacing the path device ID in a remote-wipe request marks another user's registered device for wiping. |
+| 717716 | medium | GraphQL mutation broad scope authorization | GraphQL team lookup scoped to any *visible* team lets non-managers toggle another program's VPN gateway suspension state. |
+| 2218334 | medium | GraphQL mutation conversation ID manipulation | Monitoring client JS for unreleased UI/GraphQL mutations uncovers conversation-destroy operations missing ownership checks. |
+| 717729 | medium | GraphQL mutation cross-program ID bypass | GraphQL mutations checking permissions on a caller-supplied sandbox program ID can still mutate another program's swag ID. |
+| 2139190 | medium | GraphQL mutation object ID bypass | Report-locking GraphQL mutations fail to verify caller authority over the supplied public report node ID. |
+| 2528293 | medium | GraphQL node ID bypass | Incrementing global model identifiers in a GraphQL registry query leaks models from private projects. |
+| 245872 | medium | JSON body site ID manipulation | Substituting numeric site IDs in JSON build-restart requests triggers unauthorized website builds across accounts. |
+| 783708 | medium | POST parameter user ID manipulation | Substituting another user's numeric ID in a course enrollment POST request enrolls the victim and leaks enrollment metadata. |
+| 469372 | medium | Predictable sequential warning override links | Pairing a static identifier with a sequential counter lets attackers predict browser security warning override links. |
+| 1892200 | medium | REST API parent reference manipulation | REST parent-reference linking checks caller access on the child group but not on the referenced parent epic ID. |
+| 1592587 | medium | REST DELETE object identifier manipulation | Combining a target user's public profile UUID with iterated numeric skill IDs deletes their assessment badges via DELETE API. |
+| 1608735 | medium | REST endpoint object ID manipulation | Profile and image IDs exposed inside public featured media URLs allow unauthorized deletion via the DELETE API. |
+| 853130 | medium | REST endpoint object ID manipulation | Testing across two separate stores reveals missing tenant ownership validation on numeric plugin settings IDs in POST paths. |
+| 1627974 | medium | REST endpoint object ID manipulation | Trailing numeric company IDs in a GET deletion endpoint allow vendor accounts to enumerate and delete any company. |
+| 1118638 | medium | REST path user ID manipulation | CSV quiz-report export endpoints fail to match the numeric user ID in the GET path against the authenticated session. |
+| 2586641 | medium | URL path user ID manipulation | Swapping numeric user IDs in shared contact-info URL paths reads another user's profile details. |
+| 293299 | medium | bounty award report ID manipulation | Substituting external published report IDs into a demo program's bounty-award flow infers program balance via validation errors. |
+| 308610 | medium | forum ID and permissions tampering | Trusting client-supplied group, forum, and moderation flags on comment endpoints exposes deleted and restricted comments. |
+| 498351 | medium | query parameter enumerable token bypass | A sequential ticket ID paired with a 4-digit random code in a query string falls to simple brute-forcing without session checks. |
+| 797685 | medium | query parameter object ID disclosure | Calendar status API query parameters reveal user IDs and analytics integration status across separate accounts. |
+| 587687 | low | GraphQL mutation object ID manipulation | GraphQL folder rename mutations fail to confirm that the supplied project identifier belongs to the caller's session. |
+| 262661 | low | POST body username ID manipulation | Substituting a target hacker's username in a team review POST request posts arbitrary feedback and leaks report titles. |
+| 510759 | low | Report export array ID leak | Submitting an unauthorized report ID alongside an owned ID in a CSV export array leaks custom field attribute IDs in headers. |
+| 439729 | low | board API label ID manipulation | Board update PUT requests accept arbitrary private label IDs in the label ID array without project/group access checks. |
+| 966949 | low | query parameter object ID manipulation | Relying on unguessable location IDs in GET query parameters fails when IDs leak or brute-force without session checks. |
+| 91599 | n/a | AJAX POST ticket ID manipulation | Modifying the ticket number parameter in an AJAX reply POST posts comments onto arbitrary users' support tickets. |
+| 661978 | n/a | API parameter poll ID bypass | Comparing web UI denial against direct API calls exposes restricted polls via the poll-info API parameter. |
+| 162147 | n/a | POST parameter foreign resource binding | Board list creation binds a label ID from an unrelated private repository, leaking its label title and description. |
 
 Full originals: https://hackerone.com/reports/<id> for each ID above.
 

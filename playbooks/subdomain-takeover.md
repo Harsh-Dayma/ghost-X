@@ -1,6 +1,8 @@
 # Subdomain takeover (subdomain-takeover) — testing playbook
 
-> Built for authorized testing only, from publicly disclosed HackerOne reports. Every claim traces to a report ID; open it for the full original write-up. Sources: classified/subdomain-takeover/ (160 reports; 160 largest read, 158 on-topic).
+> Built for authorized testing only, from publicly disclosed HackerOne reports. Every claim traces to a report ID; open it for the full original write-up.
+>
+> **Corpus stats**: 160 reports in `classified/subdomain-takeover/`, 160 read, 158 on-topic (98.8%). Top variants: dangling subdomain DNS record (20), dangling DNS CNAME record (13), unspecified subdomain takeover surface (10), dangling third-party SaaS CNAME record (7), unclaimed SaaS CNAME record (5).
 
 ## 1. What this test is trying to learn
 
@@ -26,6 +28,8 @@ Worth concentrated effort on every external attack surface and infrastructure en
 - Third-party hosting platforms or multi-tenant API portals permit binding custom domains without requiring cryptographic DNS TXT ownership verification (`217358`, `220002`, `209004`, `2523654`, `275714`, `175070`, `210188`, `145224`).
 
 Skip deep takeover verification only on root/apex domains backed by active on-premise infrastructure with no external CNAME or cloud IP delegation, or purely internal private DNS zones unreachable from public networks.
+
+When takeover is confirmed, pair this chapter with [xss.md](xss.md) (script execution and parent-domain cookie theft), [cors.md](cors.md) (wildcard subdomain origin trust), and [auth-bypass.md](auth-bypass.md) (OAuth redirect URI allowlists).
 
 ## 3. What you need already
 
@@ -53,6 +57,14 @@ The 11 surfaces below represent all variant categories supported by $\ge 3$ on-t
 | 10 | Dangling object storage DNS record (3 reports) | DNS records referencing decommissioned, deleted, or unprovisioned cloud object storage website endpoints returning bucket-not-found errors | 474798, 193056, 531890 |
 | 11 | Dangling subdomain DNS misconfiguration (3 reports) | Misconfigured or orphaned DNS records leaving target subdomains claimable by external parties across various infrastructure setups | 1280167, 1101877, 1089502 |
 
+### How hunters actually found these
+
+- **Enumerating subdomains and filtering for 404s or `NXDOMAIN` CNAME chains**: Hunters enumerated subdomains from public lists, search results, and infrastructure domains, then filtered for provider 404 pages (`1717626`, `952166`, `953719`, `1474784`, `195350`) or traced chained `CNAME` records returning `NXDOMAIN` (`383564`, `484420`).
+- **Checking CNAME/NS targets against WHOIS and provider signup flows**: Hunters ran DNS and WHOIS lookups to spot unregistered external CNAME targets (`2499178`), deleted cloud DNS `NS` zones (`746000`), nonexistent storage buckets (`918946`, `1297689`, `294201`, `1329792`), and unclaimed SaaS or CDN bindings (`869605`, `145224`, `2523654`).
+- **Auditing `A` records for terminated cloud compute IPs**: Hunters queried `A` records for target subdomains and spotted static IPs still pointing to deallocated or ephemeral cloud instances (`1295497`, `1294492`, `1034023`).
+- **Probing prior hosting-platform domain-binding fixes**: Hunters reviewed earlier disclosed fixes on third-party landing-page platforms and tested alternate page-update parameters, URL-change endpoints, and page-notes metadata APIs for missing ownership validation (`217358`, `220002`, `209004`).
+- **Inspecting parent-domain SSO cookie scope after spotting unclaimed CDNs**: After finding a subdomain pointing to an unclaimed CDN hostname, hunters checked centralized SSO `Set-Cookie` domain attributes to prove parent-domain session cookie theft (`219205`, `172137`).
+
 ## 5. Procedure
 
 **Step 1 — Enumerate subdomains and catalog DNS record types.**
@@ -64,7 +76,7 @@ Collect all in-scope subdomains through passive DNS reconnaissance, certificate 
 *When to stop*: When every in-scope subdomain has its DNS records categorized and active resolving hosts are separated from unresolved or external targets.
 
 **Step 2 — Trace CNAME alias chains and inspect destination status.**
-For all subdomains configured with a `CNAME` record, follow the full alias resolution chain (`340580`, `484420`, `325336`):
+Trace the full alias resolution chain for every subdomain configured with a `CNAME` record (`340580`, `484420`, `325336`):
 1. *NXDOMAIN targets*: check whether the ultimate CNAME destination domain returns `NXDOMAIN` during recursive DNS resolution (`388622`, `484420`, `383564`).
 2. *Unregistered external domains*: inspect whether the destination domain in the CNAME record is expired or unregistered (`2499178`, `2552243`, `1312365`). Run a WHOIS lookup and registrar availability check on the target domain name (`2499178`).
 3. *Chained cloud aliases*: trace intermediate CNAME hops pointing to deallocated cloud VMs, traffic managers, or load balancers (`484420`, `383564`, `325336`).
@@ -72,23 +84,23 @@ For all subdomains configured with a `CNAME` record, follow the full alias resol
 *When to stop*: When all CNAME destination domains are confirmed active and legally owned, or flagged as orphaned.
 
 **Step 3 — Inspect third-party SaaS and PaaS custom domain bindings.**
-For subdomains pointing to multi-tenant SaaS or PaaS providers (e.g. Zendesk, Fastly, CloudFront, GitHub Pages, Heroku, Shopify, Tumblr, Medium, Unbounce, Statuspage, UserVoice, or course platforms) (`869605`, `1646554`, `781614`, `824909`, `737695`, `180393`, `221631`, `264494`, `159156`, `1690951`, `1711890`, `863551`):
+Inspect HTTP/HTTPS responses and tenant registration workflows for subdomains pointing to multi-tenant SaaS or PaaS providers (`869605`, `1646554`, `781614`, `824909`, `737695`, `180393`, `221631`, `264494`, `159156`, `1690951`, `1711890`, `863551`):
 1. Send HTTP and HTTPS requests to the subdomain; record response status codes, body text, and headers (`275714`, `863551`, `952166`).
 2. Identify vendor-specific error messages indicating an unlinked or deleted tenant (e.g., `Help Center Closed`, `There is no app configured at that hostname`, `Project Not Found`, `No such hub`, `Site not found`) (`863551`, `1646554`, `163790`, `952166`).
-3. Safely verify tenant registration availability: check the provider's registration workflow to see whether the orphaned tenant identifier or custom domain mapping can be claimed by an arbitrary account (`869605`, `1646554`, `171942`, `275714`).
+3. Verify tenant registration availability safely by checking whether the orphaned tenant identifier or custom domain mapping can be claimed by an arbitrary account (`869605`, `1646554`, `171942`, `275714`).
 *Expected result*: Pinpointing subdomains where the third-party account was terminated or never created while the DNS delegation remained active (`869605`, `781614`, `824909`).
 *When to stop*: When all SaaS-pointed subdomains are confirmed bound to active, verified enterprise accounts, or documented as claimable.
 
 **Step 4 — Audit cloud object storage buckets and website hosting endpoints.**
-For subdomains resolving to cloud object storage website or REST endpoints (such as AWS S3, Google Cloud Storage, Azure Blob Storage) via `CNAME` or `ALIAS` records (`1329792`, `207576`, `186766`, `474798`, `193056`, `531890`, `779442`, `918946`, `1297689`):
+Probe subdomains resolving to cloud object storage website or REST endpoints (AWS S3, Google Cloud Storage, Azure Blob Storage) via `CNAME` or `ALIAS` records (`1329792`, `207576`, `186766`, `474798`, `193056`, `531890`, `779442`, `918946`, `1297689`):
 1. Make HTTP and HTTPS requests directly to the subdomain hostname.
 2. Inspect the XML or HTML response body for cloud storage error codes indicating the bucket does not exist (e.g., `NoSuchBucket`, `The specified bucket does not exist`, `BucketNotFound`, or HTTP 404 responses with cloud storage headers) (`207576`, `193056`, `1297689`).
-3. Check the required bucket naming convention for the target cloud provider: verify whether the target bucket name (matching the fully qualified domain name or CNAME destination) is available for registration in the provider console without requiring domain ownership verification (`1329792`, `207576`, `186766`, `474798`, `531890`).
+3. Check whether the target bucket name (matching the FQDN or CNAME destination) is available for registration in the provider console without domain ownership verification (`1329792`, `207576`, `186766`, `474798`, `531890`).
 *Expected result*: Confirmation that a DNS record references a non-existent cloud storage bucket name that any cloud account can provision to serve custom web content (`207576`, `193056`, `474798`).
 *When to stop*: When all cloud storage CNAMEs point to existing, organization-controlled storage buckets.
 
 **Step 5 — Probe cloud compute IP allocations (dangling A records).**
-For subdomains resolving via `A` records to cloud infrastructure IP blocks (AWS EC2, Google Cloud Compute, Azure Virtual Machines) (`1295497`, `1112679`, `1197013`, `1180697`, `1182864`, `1179193`, `276269`):
+Probe cloud compute IP allocations for subdomains resolving via `A` records to cloud infrastructure IP blocks (AWS EC2, Google Cloud Compute, Azure Virtual Machines) (`1295497`, `1112679`, `1197013`, `1180697`, `1182864`, `1179193`, `276269`):
 1. Query the subdomain's `A` record to extract the destination IP address (`1295497`, `1112679`).
 2. Connect to the IP address over HTTPS (port 443) and inspect the presented TLS/SSL certificate (`1112679`): check if the certificate is self-signed, belongs to an unrelated organization, or is absent.
 3. Test whether the IP address belongs to an ephemeral cloud pool that was released by the organization upon terminating a virtual machine (`1295497`, `1112679`).
@@ -113,7 +125,7 @@ Audit DNS zone delegation and development infrastructure (`746000`, `1342422`, `
 *When to stop*: When all delegated nameservers and staging records resolve to actively managed, authoritative company DNS zones.
 
 **Step 8 — Evaluate impact chaining and security boundaries before reporting.**
-Before submitting a vulnerability report, trace and document the full blast radius across connected application domains:
+Trace and document the full blast radius across connected application domains before submitting a report:
 1. *Parent-domain session cookies*: inspect `Set-Cookie` headers on the organization's main web applications and single sign-on (SSO) portals (`219205`, `172137`, `335330`, `2499178`). Check if cookies specify `Domain=.target.com` (allowing any subdomain to read or overwrite the cookie).
 2. *Cross-Origin Resource Sharing (CORS)*: test API endpoints across the organization to determine if `Access-Control-Allow-Origin` dynamically trusts subdomains via regex (e.g., `https://*.target.com`) or reflects subdomain origins (`335330`).
 3. *OAuth / OIDC redirect URI allowlists*: verify whether identity providers allow wildcard subdomains in OAuth `redirect_uri` parameters, allowing an attacker on the claimed subdomain to capture authorization codes or access tokens (`335330`).
@@ -145,22 +157,24 @@ The smallest evidence set that conclusively demonstrates subdomain takeover with
 
 ## 8. What the read reports teach, in one line each
 
-- 217358 — Hosting platform domain validation bypasses occur when alternate page-update parameters fail to enforce custom domain ownership checks.
-- 869605 — Dangling helpdesk CNAMEs can be safely verified by confirming tenant availability during trial signup and publishing an unpublished PoC article.
-- 2499178 — Dangling CNAMEs pointing to expired external domains enable full domain takeover, email interception, and cookie theft without requiring domain registration if residency rules restrict purchase.
-- 220002 — Reviewing prior bug bounty fixes reveals that developers often patch one URL-modification parameter while leaving alternate API endpoints unvalidated.
-- 209004 — Domain binding authorization must be validated across all metadata endpoints; page-notes update APIs may accept arbitrary domain parameters.
-- 195350 — Enumerating subdomains on infrastructure calling domains reveals forgotten CNAME delegations pointing to unclaimed third-party podcast hosting services.
-- 2523654 — Static hosting services that serve custom domain traffic during a 7-day grace period before requiring DNS verification are vulnerable to temporary takeover.
-- 275714 — Third-party API proxy headers in HTTP responses expose external portal providers where custom domains can be claimed via trial accounts without ownership verification.
-- 207576 — CNAME alias chains resolving to unregistered cloud object storage bucket names allow third parties to register the bucket and serve restricted PoC files.
-- 1182864 — Static DNS A records pointing to deallocated cloud compute IP addresses can be claimed by allocating that IP to a newly launched cloud instance.
-- 1179193 — Verifying domain ownership scope via WHOIS and resolving dangling A records to released cloud IPs allows taking over HTTP responses.
-- 175070 — Missing CDN distribution error responses on HTTP/HTTPS indicate that a subdomain can be claimed as an alternate CNAME on a new CDN distribution.
-- 1112679 — Inspecting TLS certificates on subdomains resolving to cloud IPs reveals whether the deallocated IP has been claimed by an unrelated third party.
-- 171942 — Tracing DNS aliases and redirect chains identifies expired custom domain mappings on external blogging platforms that can be claimed by new accounts.
-- 1197013 — Dangling DNS A records pointing to unallocated cloud compute IP addresses allow any tenant in that cloud region to reacquire the IP and serve verification content.
-- 1180697 — When a cloud compute instance is terminated without removing its static DNS A record, acquiring that IP on a new cloud instance gives full HTTP response control.
+| Report ID | Severity | Variant | One-line lesson |
+|---|---|---|---|
+| 2499178 | critical | dangling CNAME to unregistered domain | Dangling CNAMEs pointing to expired external domains enable full domain takeover, email interception, and cookie theft without requiring domain registration if residency rules restrict purchase. |
+| 1197013 | high | dangling cloud IP A record | Dangling DNS A records pointing to unallocated cloud compute IP addresses allow any tenant in that cloud region to reacquire the IP and serve verification content. |
+| 1180697 | high | dangling cloud IP A record | When a cloud compute instance is terminated without removing its static DNS A record, acquiring that IP on a new cloud instance gives full HTTP response control. |
+| 275714 | high | unclaimed third-party API portal domain | Third-party API proxy headers in HTTP responses expose external portal providers where custom domains can be claimed via trial accounts without ownership verification. |
+| 1182864 | medium | dangling A record to cloud IP | Static DNS A records pointing to deallocated cloud compute IP addresses can be claimed by allocating that IP to a newly launched cloud instance. |
+| 1179193 | medium | dangling A record to cloud IP | Verifying domain ownership scope via WHOIS and resolving dangling A records to released cloud IPs allows taking over HTTP responses. |
+| 869605 | medium | unclaimed SaaS helpdesk CNAME record | Dangling helpdesk CNAMEs can be safely verified by confirming tenant availability during trial signup and publishing an unpublished PoC article. |
+| 1112679 | low | dangling cloud IP A record | Inspecting TLS certificates on subdomains resolving to cloud IPs reveals whether the deallocated IP has been claimed by an unrelated third party. |
+| 217358 | low | hosting platform domain binding bypass | Hosting platform domain validation bypasses occur when alternate page-update parameters fail to enforce custom domain ownership checks. |
+| 220002 | low | hosting platform domain binding bypass | Reviewing prior bug bounty fixes reveals that developers often patch one URL-modification parameter while leaving alternate API endpoints unvalidated. |
+| 209004 | low | hosting platform domain binding bypass | Domain binding authorization must be validated across all metadata endpoints; page-notes update APIs may accept arbitrary domain parameters. |
+| 195350 | low | unclaimed SaaS podcast hosting CNAME | Enumerating subdomains on infrastructure calling domains reveals forgotten CNAME delegations pointing to unclaimed third-party podcast hosting services. |
+| 2523654 | low | unverified static hosting custom domain | Static hosting services that serve custom domain traffic during a 7-day grace period before requiring DNS verification are vulnerable to temporary takeover. |
+| 175070 | n/a | unclaimed CDN distribution CNAME | Missing CDN distribution error responses on HTTP/HTTPS indicate that a subdomain can be claimed as an alternate CNAME on a new CDN distribution. |
+| 171942 | n/a | unclaimed SaaS CNAME record | Tracing DNS aliases and redirect chains identifies expired custom domain mappings on external blogging platforms that can be claimed by new accounts. |
+| 207576 | n/a | unclaimed cloud storage bucket CNAME | CNAME alias chains resolving to unregistered cloud object storage bucket names allow third parties to register the bucket and serve restricted PoC files. |
 
 Full originals: https://hackerone.com/reports/<id> for each ID above.
 

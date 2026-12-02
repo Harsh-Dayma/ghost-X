@@ -1,10 +1,14 @@
 # Open redirect (open-redirect) — testing playbook
 
-> Built for authorized testing only, from publicly disclosed HackerOne reports. Every claim traces to a report ID; open it for the full original write-up. Sources: classified/open-redirect/ (243 reports; 243 largest read, 198 on-topic).
+> Built for authorized testing only, from publicly disclosed HackerOne reports. Every claim traces to a report ID; open it for the full original write-up. Sources: `classified/open-redirect/` (243 reports in folder; 243 read; 198 on-topic, 81.5%).
+>
+> **Corpus stats:** Top raw variants — undisclosed open redirect surface (3), protocol-relative path normalization redirect (3), unvalidated redirect query parameter (2), Host header injection redirect (2), path prefix stripping host concatenation (2). Top surfaces — GET query/return/fallback parameters (41), filter bypasses & parser confusion (29), path-based & multi-slash routing (24), authentication & account flows (23), OAuth/OIDC/SAML SSO callbacks (19).
 
 ## 1. What this test is trying to learn
 
-Whether any user-controlled input — a query parameter, URL path segment, HTTP request header (`Host`, `X-Forwarded-Host`), form body field, or client-side fragment/intent extra — reaches an HTTP redirect handler (`301`, `302`, `303`, `307`, `308`, `Location` header) or a browser DOM navigation sink (`window.location`, `location.href`, `location.replace`) without strict destination allowlisting, scheme validation, or authority canonicalization. The end state you are ruling in or out: an untrusted caller forcing a victim's browser to navigate off-origin from a trusted target domain to an attacker-controlled external host, enabling credential harvesting and phishing (`1782514`, `1582160`, `411723`), OAuth access token and authorization code leakage (`1327742`, `244958`), interstitial warning bypasses (`178345`, `541862`), reflected XSS via script URI schemes (`946728`, `196846`, `330008`, `143240`), SSRF filter evasion (`771465`), or account takeover during authentication (`905607`).
+Whether any user-controlled input — a query parameter, URL path segment, HTTP request header (`Host`, `X-Forwarded-Host`), form body field, or client-side fragment/intent extra — reaches an HTTP redirect handler (`301`, `302`, `303`, `307`, `308`, `Location` header) or a browser DOM navigation sink (`window.location`, `location.href`, `location.replace`) without strict destination allowlisting, scheme validation, or authority canonicalization.
+
+The end state you are ruling in or out: an untrusted caller forcing a victim's browser to navigate off-origin from a trusted target domain to an attacker-controlled external host. Documented impacts include credential harvesting and phishing (`1782514`, `1582160`, `411723`), OAuth access token and authorization code leakage (`1327742`, `244958`), interstitial warning bypasses (`178345`, `541862`), reflected XSS via script URI schemes (`946728`, `196846`, `330008`, `143240`), SSRF filter evasion (`771465`), and account takeover during authentication (`905607`).
 
 ## 2. When to run it
 
@@ -16,11 +20,16 @@ Worth concentrated effort on every web application, identity provider, mobile ap
 - External tracking links, advertisement redirects, search result forwarders, and campaign fallback URLs (`967284`, `1081406`, `978680`, `1634105`, `856137`);
 - Error pages, interstitial external-link warnings, unsupported-browser notices, or referral handlers (`1977222`, `781673`, `178345`, `541862`, `459286`);
 - Client-side single-page applications (SPAs) or mobile WebView activities parsing hash fragments, base64 query strings, or Android Intent extras into client navigation (`1977222`, `2555949`, `753399`, `958864`, `2007093`, `437142`).
-Skip deep open-redirect hunting only on purely headless background APIs that never construct HTTP `Location` response headers, issue `3xx` status codes, or serve HTML/JS navigation views to browser clients.
+
+Pair this chapter with [auth-bypass.md](auth-bypass.md) when testing login and OAuth/SAML flows, [xss.md](xss.md) when redirect sinks accept script URI schemes or render followed responses, and [ssrf.md](ssrf.md) when server-side fetchers follow HTTP redirects. Skip deep open-redirect hunting only on purely headless background APIs that never construct HTTP `Location` response headers, issue `3xx` status codes, or serve HTML/JS navigation views to browser clients.
 
 ## 3. What you need already
 
-An intercepting HTTP proxy (such as Burp Suite) configured to capture redirect flows and inspect HTTP status codes (`301`, `302`, `303`, `307`, `308`), `Location` response headers, and DOM-based navigation events without automatically following redirects; a benign external target domain under your control (or a harmless public external domain such as `example.com` where testing scope specifies) to observe redirection without routing to real phishing infrastructure; at least one authenticated user account for auditing authenticated redirect flows (such as post-login continuation, account settings, and disconnect/de-auth handlers as in `224317`, `238117`, `288219`); browser developer tools to audit frontend DOM navigation scripts (`window.location`, `location.href`, `location.replace`) and base64-decoded query parameters (`1977222`, `753399`, `2007093`); and Android SDK inspection tools (such as ADB) or decompilation tooling when auditing exported mobile WebView activities and intent extras (`2555949`).
+- **Intercepting HTTP proxy:** Burp Suite or equivalent configured to capture redirect flows and inspect `3xx` status codes, `Location` response headers, and DOM-based navigation events without automatically following redirects.
+- **Benign external target domain:** a domain under your control (or a harmless public domain such as `example.com` where scope permits) to confirm off-origin navigation without routing to real phishing infrastructure.
+- **Authenticated test account:** at least one standard user account for auditing post-login continuation, account settings, and disconnect/de-auth handlers (`224317`, `238117`, `288219`).
+- **Browser developer tools:** DevTools to audit frontend DOM navigation scripts (`window.location`, `location.href`, `location.replace`) and base64-decoded query parameters (`1977222`, `753399`, `2007093`).
+- **Mobile inspection tooling (when in scope):** ADB or Android decompilation tools when auditing exported mobile WebView activities and intent extras (`2555949`).
 
 ## 4. Where to look — surfaces ranked by how often the corpus supports them
 
@@ -38,69 +47,94 @@ Note: In `open-redirect_summary.md`, two raw variant labels reach `>= 3` on-topi
 | 8 | HTTP Host header injection, Forwarded-Host, & request header manipulation (7 reports) | Server-side redirect generation trusting unvalidated `Host` or `X-Forwarded-Host` request headers, case-normalization in host checks, and URL shortener generation | 1444675, 2828499, 210875, 1374512, 758380, 1479889, 1397804 |
 | 9 | Undisclosed / generic redirect surfaces (6 reports) | Undisclosed or uncharacterized redirect surfaces where reports document arbitrary external redirection without specific endpoint or parameter details | 2957962, 1530396, 1283200, 1267176, 440484, 1513031 |
 
+### How hunters actually found these
+
+- **Intercepting auth, registration, and POST workflows in a proxy:** Researchers captured login, email verification, partner app installation, and form POST requests (`1257753`, `405697`, `625546`, `642876`) or paginated/error-path requests (`400982`, `504751`) and tampered with continuation, failure-redirect, or `Referer` values.
+- **Auditing source code, framework patches, and URI parsers:** When source or commit history was available, hunters inspected prior host-authorization or exception-middleware fixes (`1374512`, `904059`), parameter sanitization helpers (`946728`), CMS redirect libraries (`236599`), frontend warning components (`1977222`), and standard-library URI parser regexes (`156615`).
+- **Retesting prior fixes and probing parser/encoding edge cases:** Researchers revisited previously patched endpoints or interstitial warnings (`1285081`, `459286`) and tested Unicode dot or directional substitutions (`1032610`, `635597`), tag-stripping on malformed brackets (`196846`), trailing URL path concatenation (`330008`), and leading multi-slash paths (`297803`).
+- **Mining historical archives and mobile manifests:** Hunters queried web archives for previously allowlisted redirect domains that had expired and could be re-registered (`1327742`), and inspected Android manifests for exported, browsable WebView activities accepting untrusted URL intent extras (`2555949`).
+- **Testing header manipulation and cryptographic oracles:** Researchers spoofed `Host` headers on social-sharing URL shorteners (`210875`), compared authenticated vs. unauthenticated error-modal `Referer` redirects (`781673`), and exploited an 8-byte CBC encryption oracle to splice encrypted redirect tokens (`126203`).
+
 ## 5. Procedure
 
-**Step 1 — inventory redirect parameters, navigation endpoints, and routing patterns.** Capture all normal web traffic in your proxy during site mapping, authentication, portal navigation, and link-sharing workflows (`203726`, `1457736`, `967284`). Filter proxy history for HTTP responses with status codes `301`, `302`, `303`, `307`, or `308` and examine the parameters present in the corresponding requests (`129091`, `369447`, `188338`). Record every parameter whose name suggests navigation (`redirect`, `redirect_url`, `return`, `return_url`, `next`, `nextPage`, `target`, `destination`, `dest`, `continue`, `url`, `r`, `to`, `out`, `link`, `fallback`, `checkout`) or contains encoded URLs (`373932`, `1977222`, `99435`). Check tracking endpoints (`856137`, `1081406`), ad click redirects (`1081406`), search result forwarders (`978680`, `1634105`), language/portal switchers (`206591`, `743524`), and application referral links (`203726`). Stop once every parameter and endpoint that triggers an HTTP redirect has a documented baseline request.
+**Step 1 — Inventory redirect parameters, navigation endpoints, and routing patterns.**
+Capture all normal web traffic in your proxy during site mapping, authentication, portal navigation, and link-sharing workflows (`203726`, `1457736`, `967284`). Filter proxy history for HTTP `301`, `302`, `303`, `307`, and `308` responses and examine the corresponding request parameters (`129091`, `369447`, `188338`). Record every navigation parameter (`redirect`, `redirect_url`, `return`, `return_url`, `next`, `nextPage`, `target`, `destination`, `dest`, `continue`, `url`, `r`, `to`, `out`, `link`, `fallback`, `checkout`) or encoded URL value (`373932`, `1977222`, `99435`). Check tracking endpoints (`856137`, `1081406`), ad click redirects (`1081406`), search forwarders (`978680`, `1634105`), language/portal switchers (`206591`, `743524`), and referral links (`203726`).
+- *Expected outcome:* a documented baseline request for every parameter and endpoint that triggers an HTTP redirect.
+- *Stop when:* all mapped workflows have been inventoried for redirect-capable parameters and endpoints.
 
-**Step 2 — test URL paths, leading multi-slashes, and prefix-stripping normalization.** Send raw HTTP requests directly to the web server without relying on browser URL normalization:
-1. *Leading multi-slashes*: request the root path prefixed with multiple slashes followed by an external target domain (`45516`, `39198`, `125000`, `297803`, `261592`, `1213580`, `160047`). Check whether the server issues a `301` or `302` response whose `Location` header begins with `//example.com`, which browsers parse as a protocol-relative external URL.
-2. *Path-prefix stripping and host concatenation*: probe endpoints that strip script or directory prefixes during routing (`439075`, `320376`). Test repeating the script name or path prefix concatenated directly with an external domain suffix without a path separator, verifying if the server emits a redirect pointing to an attacker-controlled lookalike host.
-3. *Path-embedded URLs*: for endpoints that accept a URL embedded directly in the path (`330008`, `469803`, `692154`), append an external URL segment and inspect whether the application extracts the trailing segment for its redirect target.
-4. *Static file and filename normalization*: test requests where the path matches an external domain or static file resolution pattern (`320693`, `1354255`, `387007`).
-Stop when static routing rules, prefix cleaners, and path normalizers strictly retain the canonical target host and leading single slash.
+**Step 2 — Test URL paths, leading multi-slashes, and prefix-stripping normalization.**
+Send raw HTTP requests directly to the web server without relying on browser URL normalization:
+1. *Leading multi-slashes:* request the root path prefixed with multiple slashes followed by an external target domain (`45516`, `39198`, `125000`, `297803`, `261592`, `1213580`, `160047`). Check whether the `Location` header begins with a protocol-relative double-slash pointing to the external host.
+2. *Path-prefix stripping and host concatenation:* probe endpoints that strip script or directory prefixes during routing (`439075`, `320376`). Repeat the script name or path prefix concatenated with an external domain suffix without a separator to see if the redirect targets an attacker-controlled lookalike host.
+3. *Path-embedded URLs:* for endpoints accepting a URL embedded in the path (`330008`, `469803`, `692154`), append an external URL segment and check whether the application extracts the trailing segment as its redirect target.
+4. *Static file and filename normalization:* test requests where the path matches an external domain or static file resolution pattern (`320693`, `1354255`, `387007`).
+- *Expected outcome:* confirmation of whether path normalizers or prefix cleaners preserve the canonical host or emit off-origin `Location` headers.
+- *Stop when:* static routing rules, prefix cleaners, and path normalizers strictly retain the canonical target host and leading single slash.
 
-**Step 3 — audit authentication, login, registration, and account-lifecycle flows.** Test parameters on identity and session state boundaries:
-1. *Login and return parameters*: supply an external domain in the login continuation parameter (`129091`, `683298`, `765227`, `503922`, `1087189`, `231760`, `1467046`). Test both unauthenticated access (where the parameter is preserved across login) and already-authenticated access.
-2. *Backslash and triple-slash prefixes*: where a leading forward slash is enforced, test a forward slash followed immediately by a backslash (`1782514`, `716976`) or three slashes (`223326`, `380939`). Verify whether the server accepts the input as relative while modern browsers normalize `/\example.com` or `///example.com` into an external authority navigation.
-3. *Registration and activation flows*: test confirmation links, email verification handlers, and registration completion views for unvalidated redirect targets (`1238684`, `1250758`).
-4. *Account settings and disconnect workflows*: test third-party account disconnect, de-authorization, and profile save endpoints (`224317`, `238117`, `288219`), verifying whether post-disconnect return URLs validate destination origins.
-5. *Token binding and continuation validation*: check whether redirect tokens or session state parameters are bound to the session or accept arbitrary destinations without cryptographic proof (`143265`, `782562`).
-Stop when all authentication and account lifecycle flows enforce same-origin destination checks.
+**Step 3 — Audit authentication, login, registration, and account-lifecycle flows.**
+Test continuation and return parameters across identity and session state boundaries:
+1. *Login and return parameters:* supply an external domain in the login continuation parameter (`129091`, `683298`, `765227`, `503922`, `1087189`, `231760`, `1467046`). Test both unauthenticated access (parameter preserved across login) and already-authenticated access.
+2. *Backslash and triple-slash prefixes:* where a leading forward slash is enforced, test a leading slash-backslash pair (`1782514`, `716976`) or triple slashes (`223326`, `380939`). Verify whether the server accepts the value as relative while browsers normalize it into an external authority navigation.
+3. *Registration and activation flows:* test confirmation links, email verification handlers, and registration completion views for unvalidated redirect targets (`1238684`, `1250758`).
+4. *Account settings and disconnect workflows:* test third-party account disconnect, de-authorization, and profile save endpoints (`224317`, `238117`, `288219`) to see whether post-disconnect return URLs validate destination origins.
+5. *Token binding and continuation validation:* check whether redirect tokens or session state parameters are bound to the session or accept arbitrary destinations without cryptographic proof (`143265`, `782562`).
+- *Expected outcome:* verification of whether identity and account-lifecycle endpoints redirect off-origin before or after authentication.
+- *Stop when:* all authentication and account-lifecycle flows enforce same-origin destination checks.
 
-**Step 4 — trace OAuth, OpenID Connect (OIDC), SAML, and federated identity callbacks.** Review every single sign-on and federation endpoint:
-1. *OAuth redirect URI validation*: test the `redirect_uri` parameter during authorization requests (`405697`, `143240`, `226408`, `3099816`, `1129761`). Test modifying the host, supplying an arbitrary external domain, or using lookalike domain prefixes and path traversal segments (`165046`, `223718`).
-2. *Stale allowlisted domains*: query historical web archives or test domain allowlists against expired or unregistered third-party domains (`1327742`). Check whether the identity endpoint appends authorization codes or access tokens to the redirect query string or fragment.
-3. *Post-authorization destination tampering*: in flows with multi-step authorization, test modifying the secondary `next` or `destination` parameter while keeping the primary client ID intact (`244958`, `846389`, `1097208`).
-4. *OIDC post-logout redirects*: test the `post_logout_redirect_uri` parameter on OIDC logout endpoints alongside valid ID token hints (`1369806`).
-5. *SAML RelayState and SSO endpoints*: test SAML `RelayState` parameters and SSO email-based sign-in redirects (`2263044`, `171398`, `178345`, `2720030`), testing whether altered path separators bypass external link warnings (`178345`).
-Stop when OAuth clients, OIDC logout handlers, and SAML endpoints enforce pre-registered exact redirect URI matching.
+**Step 4 — Trace OAuth, OpenID Connect (OIDC), SAML, and federated identity callbacks.**
+Review every single sign-on and federation endpoint:
+1. *OAuth redirect URI validation:* test the `redirect_uri` parameter during authorization requests (`405697`, `143240`, `226408`, `3099816`, `1129761`). Test modifying the host, supplying an arbitrary external domain, or using lookalike domain prefixes and path traversal segments (`165046`, `223718`).
+2. *Stale allowlisted domains:* query web archives or test domain allowlists against expired, unregistered third-party domains (`1327742`). Check whether the identity endpoint appends authorization codes or access tokens to the redirect query string or fragment.
+3. *Post-authorization destination tampering:* in multi-step authorization flows, modify secondary `next` or `destination` parameters while keeping the primary client ID intact (`244958`, `846389`, `1097208`).
+4. *OIDC post-logout redirects:* test the `post_logout_redirect_uri` parameter on OIDC logout endpoints alongside valid ID token hints (`1369806`).
+5. *SAML RelayState and SSO endpoints:* test SAML `RelayState` parameters and SSO email-based sign-in redirects (`2263044`, `171398`, `178345`, `2720030`), checking whether altered path separators bypass external link warnings (`178345`).
+- *Expected outcome:* proof of whether federation callbacks reject unregistered redirect URIs or leak tokens/codes to external origins.
+- *Stop when:* OAuth clients, OIDC logout handlers, and SAML endpoints enforce pre-registered exact redirect URI matching.
 
-**Step 5 — systematically test filter bypasses, parser differentials, and allowlist validation.** When direct external URLs (e.g. `https://example.com`) are rejected, test twelve documented filter evasion techniques against the same sink:
-1. *Protocol-relative URLs*: test double-slash syntax (`//example.com`) where explicit `http`/`https` schemes are blocked (`1285081`, `215970`, `283460`).
-2. *Slash and backslash combinations*: test mixed separators such as `/\`, `/\\`, `\\`, and encoded backslashes (`1582160`, `840736`, `1782514`, `794144`).
-3. *Case-sensitive scheme checks*: supply mixed-case or uppercase schemes (e.g. `HtTp://`, `hTtPs://`) paired with IP literals or hostnames (`411723`).
-4. *Unicode and homograph normalization*: replace ASCII characters with Unicode equivalents, such as replacing dots with an Ideographic Full Stop (`1032610`), using non-Latin subdomains (`2331473`), or testing IDN homographs (`385372`).
-5. *Authority delimiters and userinfo syntax*: supply the allowlisted domain as HTTP basic authentication userinfo followed by `@` and the external target (`309058`, `155222`), or test authority confusion via URL fragments (`#`) and queries (`?`) (`1131753`, `798742`, `211213`).
-6. *Path traversal allowlist bypasses*: append traversal segments after the trusted domain (e.g. `target.com/../external.com` or `target.com/..\external.com`) where validation uses naive prefix matching (`165046`, `169759`, `625546`).
-7. *Substring and Referer checks*: test whether the validator performs a weak substring search anywhere in the parameter or Referer header (`236599`).
-8. *Tag-stripping and delimiter removal*: inject HTML tag brackets or malformed delimiters before the redirect target to test if server-side tag stripping leaves an active destination intact (`196846`).
-9. *Encoded and base64 parameters*: test single and double URL encoding, null bytes (`945990`), and base64-encoded URL parameters (`1977222`, `373932`, `99435`).
-10. *Reserved routing keys and framework overrides*: test framework-specific routing options or parameter merging that overrides the host attribute during URL generation (`946728`, `214034`).
-11. *Parser differentials and multi-slash smuggling*: test multiple leading slashes (e.g. four slashes) where the backend parser treats the host as empty while string serialization emits an external authority (`156615`, `278095`, `260744`).
-12. *Interstitial warning bypasses*: test altering path separators or schemes to bypass intermediate external redirection warning pages (`459286`, `541862`, `635597`, `178345`).
-Stop once every parser, filter, and allowlist validation check consistently blocks external destinations across all encoding formats.
+**Step 5 — Systematically test filter bypasses, parser differentials, and allowlist validation.**
+Test twelve documented filter evasion techniques whenever direct external URLs (such as `https://example.com`) are rejected:
+1. *Protocol-relative URLs:* test protocol-relative double-slash syntax where explicit `http` or `https` schemes are blocked (`1285081`, `215970`, `283460`).
+2. *Slash and backslash combinations:* test mixed forward-slash and backslash combinations as well as URL-encoded backslashes (`1582160`, `840736`, `1782514`, `794144`).
+3. *Case-sensitive scheme checks:* supply mixed-case or uppercase HTTP schemes paired with IP literals or hostnames (`411723`).
+4. *Unicode and homograph normalization:* replace ASCII dots with an Ideographic Full Stop (`1032610`), use non-Latin subdomains (`2331473`), or test IDN homographs (`385372`).
+5. *Authority delimiters and userinfo syntax:* supply the allowlisted domain as HTTP basic-auth userinfo before `@` and the external target (`309058`, `155222`), or test authority confusion via URL fragments and queries (`1131753`, `798742`, `211213`).
+6. *Path traversal allowlist bypasses:* append traversal segments after the trusted domain where validation relies on naive prefix matching (`165046`, `169759`, `625546`).
+7. *Substring and Referer checks:* test whether the validator performs a weak substring search anywhere in the parameter or `Referer` header (`236599`).
+8. *Tag-stripping and delimiter removal:* inject malformed HTML bracket sequences before the target to test whether server-side tag stripping leaves an active destination intact (`196846`).
+9. *Encoded and base64 parameters:* test single and double URL encoding, null bytes (`945990`), and base64-encoded URL parameters (`1977222`, `373932`, `99435`).
+10. *Reserved routing keys and framework overrides:* test framework-specific routing keys or parameter merging that overrides the host attribute during URL generation (`946728`, `214034`).
+11. *Parser differentials and multi-slash smuggling:* test excess leading slashes where the backend parser treats the host as empty while string serialization emits an external authority (`156615`, `278095`, `260744`).
+12. *Interstitial warning bypasses:* alter path separators or schemes to bypass intermediate external-redirection warning pages (`459286`, `541862`, `635597`, `178345`).
+- *Expected outcome:* identification of any parser differential or allowlist flaw that permits off-origin navigation.
+- *Stop when:* every parser, filter, and allowlist check consistently blocks external destinations across all encoding formats.
 
-**Step 6 — probe HTTP Host, Forwarded-Host, and request header injection.** Test endpoints that issue relative redirects:
-1. *Host header poisoning*: send requests to relative redirect endpoints while modifying the `Host` header to point to an external domain (`1444675`, `2828499`, `758380`). Verify whether the server constructs the `Location` header using the untrusted request host.
-2. *Forwarded host headers*: supply `X-Forwarded-Host`, `X-Forwarded-Server`, or `Forwarded: host=...` headers (`1374512`, `1479889`, `1397804`). Test mixed-case and uppercase header values to see if middleware case-sensitivity checks fail open (`1374512`).
-3. *URL shorteners and share features*: trigger profile share or URL-shortening actions while modifying the `Host` header (`210875`), verifying whether the generated short link redirects visitors to the injected host.
-Stop when the server ignores client-supplied host headers and constructs absolute redirects strictly from canonical server configuration.
+**Step 6 — Probe HTTP Host, Forwarded-Host, and request header injection.**
+Test endpoints that issue relative redirects:
+1. *Host header poisoning:* send requests to relative redirect endpoints while modifying the `Host` header to an external domain (`1444675`, `2828499`, `758380`). Verify whether the `Location` header reflects the untrusted host.
+2. *Forwarded host headers:* supply `X-Forwarded-Host`, `X-Forwarded-Server`, or `Forwarded` host headers (`1374512`, `1479889`, `1397804`). Test mixed-case and uppercase values to see if middleware case-sensitivity checks fail open (`1374512`).
+3. *URL shorteners and share features:* trigger profile share or URL-shortening actions while modifying the `Host` header (`210875`), checking whether generated short links redirect visitors to the injected host.
+- *Expected outcome:* confirmation of whether server-side redirect builders trust client-supplied host headers.
+- *Stop when:* the server ignores client-supplied host headers and builds absolute redirects strictly from canonical server configuration.
 
-**Step 7 — inspect POST endpoints, exception middleware, client-side DOM sinks, and mobile WebViews.** Test non-GET and client-side execution surfaces:
-1. *POST forms and failure redirects*: submit form-encoded or multipart POST requests with modified redirect or failure-destination fields (`1257753`, `1310230`, `172746`, `242243`, `798121`).
-2. *Exception-handling middleware*: trigger application errors or framework actions while supplying a `location` request parameter (`904059`). Check whether exception middleware echoes the parameter into a `302 Location` response header.
-3. *Referer-based error prompts*: test error flows in authenticated states where dismissing an error modal navigates back to the HTTP `Referer` origin without same-origin validation (`781673`, `642876`).
-4. *Client-side DOM sinks*: search frontend JavaScript bundles for `location.href`, `location.replace`, `location.assign`, or `window.open` sinks that read from `window.location.search`, `window.location.hash`, or base64-decoded parameters (`1977222`, `753399`, `2007093`, `958864`, `1579374`, `207170`).
-5. *Unsandboxed iframes*: check whether embedded preview environments or third-party iframes lack the `sandbox` attribute, allowing them to navigate the top-level parent window off-site (`437142`).
-6. *Exported Android WebViews*: audit Android application manifests for exported, browsable activities containing WebViews (`2555949`). Test launching the activity via ADB or browser intent URIs while passing an external URL in the intent extra parameter.
-Stop when POST handlers, exception handlers, client DOM scripts, and mobile WebViews enforce strict destination validation.
+**Step 7 — Inspect POST endpoints, exception middleware, client-side DOM sinks, and mobile WebViews.**
+Test non-GET and client-side execution surfaces:
+1. *POST forms and failure redirects:* submit form-encoded or multipart POST requests with modified redirect or failure-destination fields (`1257753`, `1310230`, `172746`, `242243`, `798121`).
+2. *Exception-handling middleware:* trigger application errors or framework actions while supplying a `location` request parameter (`904059`). Check whether exception middleware echoes the parameter into a `302 Location` header.
+3. *Referer-based error prompts:* test error flows in authenticated states where dismissing an error modal navigates back to the HTTP `Referer` origin without same-origin validation (`781673`, `642876`).
+4. *Client-side DOM sinks:* search frontend JavaScript bundles for `location.href`, `location.replace`, `location.assign`, or `window.open` sinks reading from `window.location.search`, `window.location.hash`, or base64-decoded parameters (`1977222`, `753399`, `2007093`, `958864`, `1579374`, `207170`).
+5. *Unsandboxed iframes:* check whether embedded preview environments or third-party iframes lack the `sandbox` attribute, allowing them to navigate the top-level parent window off-site (`437142`).
+6. *Exported Android WebViews:* audit Android manifests for exported, browsable activities containing WebViews (`2555949`). Launch the activity via ADB or intent URIs with an external URL extra to verify navigation.
+- *Expected outcome:* coverage of all non-GET, middleware, DOM, iframe, and mobile WebView navigation sinks.
+- *Stop when:* POST handlers, exception handlers, client DOM scripts, and mobile WebViews enforce strict destination validation.
 
-**Step 8 — verify impact chaining, credential leakage, and security boundaries before reporting.** Before documenting an open redirect as a standalone low-severity issue, evaluate high-impact chains:
-1. *OAuth/SAML token leakage*: confirm whether redirecting the callback leaks authorization codes or access tokens to an attacker-controlled or expired allowlisted domain (`1327742`, `244958`).
-2. *Reflected XSS via script URI schemes*: test whether the redirect sink accepts `javascript:` or `data:` schemes (`946728`, `196846`, `330008`, `143240`), or whether the response from followed redirects renders into HTML templates unescaped (`143240`).
-3. *SSRF filter bypass*: verify whether internal HTTP clients or webhooks follow redirects from the open redirect endpoint to reach restricted internal services (`771465`).
-4. *Account takeover during login*: verify whether unvalidated redirect parameters can be paired with phishing forms styled as the target service (`905607`, `1782514`).
-Stop once the full impact chain and reachable sinks have been documented.
+**Step 8 — Verify impact chaining, credential leakage, and security boundaries before reporting.**
+Evaluate high-impact chains before documenting an open redirect as a standalone low-severity issue:
+1. *OAuth/SAML token leakage:* confirm whether redirecting the callback leaks authorization codes or access tokens to an attacker-controlled or expired allowlisted domain (`1327742`, `244958`).
+2. *Reflected XSS via script URI schemes:* test whether the redirect sink accepts `javascript:` or `data:` schemes (`946728`, `196846`, `330008`, `143240`), or whether followed redirect responses render into HTML templates unescaped (`143240`).
+3. *SSRF filter bypass:* verify whether internal HTTP clients or webhooks follow redirects from the open redirect endpoint to reach restricted internal services (`771465`).
+4. *Account takeover during login:* verify whether unvalidated redirect parameters can be paired with phishing forms styled as the target service (`905607`, `1782514`).
+- *Expected outcome:* complete documentation of any reachable higher-severity impact chain (token theft, XSS, SSRF, or ATO).
+- *Stop when:* the full impact chain and all reachable sinks have been verified and documented.
 
 ## 6. How to prove it
 
@@ -114,38 +148,40 @@ Provide the minimal, non-destructive proof confirming open redirection without r
 ## 7. False positives and dead ends
 
 - **Server-side redirect with external warning interstitial** — if the application displays a user-visible warning page explicitly notifying the user that they are navigating to an external third-party domain (and requiring an active confirmation click without an automatic redirect meta-tag or script), it is designed behavior rather than an open redirect; only report if path normalization or encoding bypasses the interstitial check (`178345`, `459286`, `541862`, `635597`).
-- **Relative path normalization without authority separation** — submitting `/example.com` or `/\example.com` where the server responds with `Location: /example.com` and the browser stays on `https://target.com/example.com`. An open redirect requires that the browser parses the resulting value as an external origin (e.g. protocol-relative `//example.com` or backslash authority separator `/\example.com` recognized by the user agent, as in `297803`, `1782514`, `1582160`).
+- **Relative path normalization without authority separation** — submitting a path with a leading slash or slash-backslash where the server responds with a single-slash `Location` header and the browser stays on the target origin. An open redirect requires the user agent to parse the resulting value as an external origin, such as a protocol-relative double-slash or backslash authority separator (`297803`, `1782514`, `1582160`).
 - **POST-only redirect requiring unauthenticated user interaction** — an unvalidated redirect parameter on an internal POST endpoint that cannot be triggered cross-site (via CSRF or automated form submission) has minimal phishing utility and will frequently be closed as informative unless chained (`904059`).
 - **Static API string return without browser navigation** — a JSON or XML API returning an external URL string in its response body is not an open redirect unless a browser view or client-side script actually navigates to that URL.
 - **Confusing unrelated vulnerability classes with open redirect** — **45 of 243 (18.5%)** read reports in `classified/open-redirect/` were off-topic (`noise` 11, `info-disclosure` 7, `access-control` 5, `xss` 3, `ui-spoofing` 3, `broken-link-hijacking` 2, `crlf-injection` 2, and 1 each of `css-injection`, `improper-validation`, `content-spoofing`, `code-injection`, `csrf`, `misconfiguration`, `header-injection`, `tab-nabbing`, `host-header-injection`, `url-spoofing`, `subdomain-takeover`, and `content-injection`). Reports documenting sensitive URL leakage in logs, broken link hijacking on expired social media profiles, or generic UI spoofing without an open redirect mechanism belong in their respective chapters.
 
 ## 8. What the read reports teach, in one line each
 
-- `946728` — auditing framework URL generation helpers reveals parameter blocklists omitting reserved routing keys, causing path case mismatches to redirect externally.
-- `2555949` — inspecting Android manifests for exported browsable WebView activities exposes intent extras that load arbitrary external URLs and execute script in the app context.
-- `1032610` — testing chained platform redirect endpoints uncovers missing Unicode domain normalization, allowing ideographic full stops to bypass domain blocklists.
-- `1327742` — searching web archives for historical identity redirect parameters reveals expired allowlisted domains that can be re-registered to harvest OAuth access tokens.
-- `210875` — intercepting social share URL-shortening requests and spoofing the HTTP Host header generates short links redirecting to attacker infrastructure.
-- `1374512` — reviewing host-authorization middleware patches catches missing lowercase normalization on forwarded host headers, failing open on uppercase values.
-- `126203` — exploiting an 8-byte CBC encryption oracle allows splicing ciphertext blocks to forge valid encrypted redirect tokens pointing to arbitrary destinations.
-- `297803` — sending HTTP requests with leading double slashes before an external domain reflects into 301 Location headers that browsers treat as protocol-relative redirects.
-- `1582160` — auditing static-page custom redirect rules finds validators checking only for leading slashes, allowing slash-backslash authority separators to redirect off-site.
-- `143240` — supplying external JSON endpoints in OAuth redirect parameters triggers 302 redirects whose unescaped response fields execute XSS on the authorization page.
-- `904059` — reviewing framework exception middleware reveals user-supplied location parameters written directly into 302 Location headers on POST error handlers.
-- `236599` — auditing CMS redirect libraries catches Referer header validation performed via substring search rather than parsed hostname matching.
-- `156615` — inspecting standard-library URI parser regexes uncovers empty-host handling where leading multi-slash inputs emit valid two-slash browser URLs.
-- `1977222` — reviewing unsupported-browser warning components reveals frontend scripts base64-decoding query parameters directly into window location assignments.
-- `373932` — inspecting outbound redirect scripts shows base64-decoded parameters checked for header splitting but omitting destination hostname validation.
-- `196846` — probing malformed bracket sequences demonstrates server-side tag-stripping leaving intact protocol-relative domains and script schemes.
-- `330008` — appending external URLs after paths that already embed a URL exploits naive trailing-segment extraction to trigger redirects and reflected XSS.
-- `411723` — testing login redirect filters exposes case-sensitive scheme checks that fail when given mixed-case HTTP protocols paired with integer IP addresses.
-- `1782514` — auditing login return parameters finds validators accepting forward-slash prefixes without rejecting following backslashes parsed as authority separators.
-- `320376` — observing script filename stripping during redirection reveals naive prefix replacement without slash enforcement, concatenating attacker domain suffixes.
-- `178345` — testing SSO sign-in endpoints with extra path slashes bypasses regex-based external redirect warning interstitials.
-- `1369806` — probing OIDC logout endpoints reveals post-logout redirect URI parameters accepted without allowlist verification alongside ID token hints.
-- `244958` — modifying post-authorization destination parameters during OAuth flows redirects the callback to internal profile endpoints, leaking OAuth tokens.
-- `967284` — inspecting marketing tracking links shows fallback redirect query parameters accepted without destination allowlist enforcement.
-- `437142` — auditing Web IDE preview environments uncovers unsandboxed iframes lacking restriction attributes, allowing untrusted previews to navigate the top-level window.
+| Report ID | Severity | Variant | One-line lesson |
+|---|---|---|---|
+| `904059` | high | exception middleware POST location redirect | The exception middleware writes the user-supplied location request parameter directly into a 302 Location response header without validating the destination host. |
+| `946728` | high | incomplete URL parameter blocklist | Incomplete parameter blocklist failing to strip reserved routing keys before passing request parameters to URL generation. |
+| `1782514` | medium | backslash normalization redirect bypass | Server-side validation accepted any value beginning with a forward slash without normalizing or rejecting backslashes interpreted as authority separators by browsers. |
+| `1032610` | medium | chained parameter redirect filter bypass | Missing Unicode domain normalization and strict allowlist enforcement across chained internal and analytics redirect endpoints. |
+| `1977222` | medium | client-side base64 query parameter redirect | The client-side view base64-decodes a query parameter and assigns it directly to the window location without validating the target origin. |
+| `2555949` | medium | exported Android WebView URL extra | Exported and browsable WebView activities accept untrusted URL intent extras without caller restriction or scheme/host validation. |
+| `1374512` | medium | forwarded host header case-sensitivity bypass | Missing lowercase normalization on the forwarded host header before matching against allowed hosts in middleware. |
+| `297803` | medium | path-based double-slash location redirect | Reflecting unnormalized request paths containing leading double slashes directly into HTTP Location redirect headers. |
+| `330008` | medium | path-concatenated URL redirect bypass | Path parsing extracts the trailing URL segment for redirection without validating its origin or scheme. |
+| `1582160` | medium | redirect rule slash prefix bypass | The redirect validator only checks for a leading slash character without rejecting protocol-relative double slashes or backslash variants treated as authority separators by browsers. |
+| `236599` | medium | referer substring check redirect bypass | The redirect handler checks authorization via a case-insensitive substring search across the entire Referer header rather than parsing and validating its host component. |
+| `1327742` | medium | stale allowlist domain redirect leak | Retaining expired third-party domains in the identity redirect allowlist while appending user access tokens to the redirect query string. |
+| `196846` | medium | tag-stripped URL parameter redirect | Tag stripping removes delimiters without validating the resulting redirect destination or scheme. |
+| `967284` | medium | unvalidated fallback URL query parameter | Missing allowlist validation on the tracking link's fallback URL query parameter. |
+| `210875` | low | Host header URL shortener injection | Trusting the client-supplied Host header without validation when constructing target URLs for the URL shortener. |
+| `244958` | low | OAuth authorization redirect parameter tampering | Lack of strict validation or cryptographic binding on the OAuth post-authorization destination parameter. |
+| `1369806` | low | OIDC logout redirect URI manipulation | Missing allowlist validation on the OIDC post-logout redirect URI query parameter. |
+| `411723` | low | case-sensitive scheme filter bypass | Case-sensitive scheme filtering and uncanonicalized URL parsing failed to block mixed-case protocols with decimal IP hosts. |
+| `178345` | low | path normalization redirect warning bypass | Insufficient path normalization and regex filtering before enforcing the external-redirect warning check. |
+| `437142` | low | unsandboxed iframe top-level redirect | Missing iframe sandbox attribute restricting top-level window navigation from the third-party preview frame. |
+| `373932` | none | base64-encoded redirect query parameter | The script checks for response splitting but omits hostname validation on the decoded target URL. |
+| `320376` | none | path prefix stripping host concatenation | Naive string replacement stripped the script name prefix without enforcing a slash separator before appending the remainder to the canonical host. |
+| `126203` | n/a | CBC block cut-and-paste redirect forgery | Using unauthenticated CBC encryption without integrity verification and redirecting to decrypted URLs without destination validation. |
+| `143240` | n/a | OAuth redirect URI parameter injection | The OAuth endpoint issues an unvalidated 302 redirect to the user-supplied redirect URI parameter, and the calling page renders fields from the followed response without escaping. |
+| `156615` | n/a | URI parser multi-slash host smuggling | The URI parser's modified regex permits empty hosts while stripping two leading slashes upon string serialization, causing host checks to see a nil host while output produces a valid external URL. |
 
 Full originals: https://hackerone.com/reports/<id> for each ID above.
 

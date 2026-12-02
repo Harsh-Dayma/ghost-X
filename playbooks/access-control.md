@@ -1,14 +1,27 @@
 # Access control (access-control) — testing playbook
 
 > Built for authorized testing only, from publicly disclosed HackerOne reports. Every claim traces to a report ID; open it for the full original write-up. Sources: classified/access-control/ (188 reports; 188 largest read, 131 on-topic).
+>
+> **Corpus stats:** 188 reports in folder · 188 read · 131 on-topic (69.7%).
+> **Top variants:** `missing role check on API endpoint` (2); 129 single-report variants (e.g., `privileged log rotation symlink race`, `writable system service unit permissions`, `registry tampering UAC privilege bypass`, `unauthenticated anonymous directory service access`).
+> **Top surfaces:** Backend API/REST/GraphQL/WebSocket enforcement (32), role hierarchy & org/invite escalation (22), unauthenticated endpoints & path/redirect bypasses (22), local daemon/service ACLs/symlinks/IPC/TOCTOU (16), cloud IAM & container isolation (11).
 
 ## 1. What this test is trying to learn
 
-Whether any authorization boundary — server-side role and capability enforcement, cross-tenant or cross-program isolation, client-hidden routes and disabled parameters, post-revocation session and token invalidation, cloud/container IAM privileges, or local OS file, symlink, junction, IPC, and search-path permissions — fails to validate the caller's current authority before performing a read, modification, deletion, or privileged execution. The end state you are ruling in or out: an unauthenticated caller, lower-privileged user, downgraded member, or unprivileged local account reading protected data, invoking administrative actions, or escalating privileges across an intended trust boundary.
+Whether any authorization boundary fails to validate the caller's current authority before performing a read, modification, deletion, or privileged execution. Covered boundaries include server-side role and capability enforcement, cross-tenant or cross-program isolation, client-hidden routes and disabled parameters, post-revocation session and token invalidation, cloud/container IAM privileges, and local OS file, symlink, junction, IPC, and search-path permissions. The end state you are ruling in or out: an unauthenticated caller, lower-privileged user, downgraded member, or unprivileged local account reading protected data, invoking administrative actions, or escalating privileges across an intended trust boundary.
 
 ## 2. When to run it
 
-Worth concentrated effort on every multi-role, multi-tenant, or privileged-client target, especially when the application or product includes: role-tiered web, REST, GraphQL, or WebSocket APIs (`2188569`, `3103755`, `871749`, `1987011`); organization, team, or invitation workflows with owners, admins, moderators, or external collaborators (`272570`, `1193062`, `2516250`); features gated or hidden in the UI for lower tiers (`1174527`, `2144868`, `594080`); permission-downgrade or member-removal transitions (`853355`, `1607756`, `698708`); exposed admin, workflow, or coordination panels (`2442229`, `154369`); cloud IAM/container deployments (`1842829`, `2805173`, `899103`); or desktop agents, installers, updaters, and privileged daemons (`578119`, `921675`, `1211160`, `1690093`). Skip deep access-control testing only on single-tier, unauthenticated static content with no user roles, private resources, or privileged local components.
+Worth concentrated effort on every multi-role, multi-tenant, or privileged-client target. Prioritize targets with:
+- Role-tiered web, REST, GraphQL, or WebSocket APIs (`2188569`, `3103755`, `871749`, `1987011`).
+- Organization, team, or invitation workflows with owners, admins, moderators, or external collaborators (`272570`, `1193062`, `2516250`).
+- Features gated or hidden in the UI for lower tiers (`1174527`, `2144868`, `594080`).
+- Permission-downgrade or member-removal transitions (`853355`, `1607756`, `698708`).
+- Exposed admin, workflow, or coordination panels (`2442229`, `154369`).
+- Cloud IAM or container deployments (`1842829`, `2805173`, `899103`).
+- Desktop agents, installers, updaters, and privileged daemons (`578119`, `921675`, `1211160`, `1690093`).
+
+Skip deep access-control testing only on single-tier, unauthenticated static content with no user roles, private resources, or privileged local components. Pair this chapter with [idor.md](idor.md) for object-ID ownership swaps, [auth-bypass.md](auth-bypass.md) for login and session gate bypasses, and [info-disclosure.md](info-disclosure.md) when denied responses leak metadata or tokens.
 
 ## 3. What you need already
 
@@ -29,31 +42,39 @@ Note: In `access-control_summary.md`, all 130 distinct raw variant labels indivi
 | 7 | Stale sessions, permission revocation, & token/URL lifecycle gaps (6 reports) | Replayed admin/write requests after role downgrade, pinned dashboards surviving demotion, signed URL refresh after staff removal, deleted resource access, and cross-host TLS session resumption | 853355, 1607756, 698708, 2212555, 2978267, 770190 |
 | 8 | Client-side UI gating, hidden routes, & disabled parameter tampering (5 reports) | Menu items omitted for lower roles, read-only or disabled form inputs submitted alongside allowed fields, client-side DOM feature/upgrade attributes, and nested navigation in embedded apps | 1174527, 2144868, 594080, 1758174, 985150 |
 
+### How hunters actually found these
+
+- **Replaying captured admin requests and UI-hidden routes with low-role or no-auth sessions:** Hunters used lowest-privilege accounts (Builder, Contributor, Guest, POS staff, or external maintainer) to replay privileged endpoints (`2188569`, `3103755`), navigate directly to hidden UI URL fragments (`1174527`, `985150`), or hit unauthenticated deletion and management routes found via sequential IDs (`1493007`).
+- **Probing cross-boundary IDs, role downgrades, and GraphQL/query-builder schemas:** Researchers swapped external IDs into bulk actions (`2516250`), inspected `null` nested GraphQL objects for leaking sibling metadata (`871749`), traced unaliased table mappings in analytics query builders (`1824342`), and checked whether pinned dashboards or signed URLs survived demotion (`853355`, `698708`).
+- **Auditing source code, docs, and prior patches for logic and capability gaps:** Hunters reviewed external-permission docs (`1193062`), source-code capability checks (`403039`), download path validation (`402473`), unqualified command calls (`784714`), and earlier XPC or API fixes (`966494`, `1987011`, `2188569`).
+- **Tracing privileged local services and installers at runtime:** On desktop/OS targets, researchers used Process Monitor and ACL checks to spot missing DLL or OpenSSL config lookups (`622170`, `1004740`, `518837`), permissive install/PATH ACLs (`1211160`), root daemons running user-writable bundles (`908162`), and symlink/junction/rename races in log rotation and quarantine cleanup (`578119`, `996576`, `1003007`, `980500`, `858598`, `983363`).
+- **Scanning exposed service ports and inspecting error responses:** Hunters scanned for unauthenticated coordination ports (`154369`) and checked Ajax error bodies on unauthorized IDs for leaked signed URLs or bypass tokens (`137502`).
+
 ## 5. Procedure
 
-**Step 1 — map roles, hidden UI routes, client-side JS endpoints, and unauthenticated panels.** Using a high-privilege account and a lowest-privilege test account, inventory every page, API route, GraphQL operation, WebSocket event, and client-side JavaScript handler (`300454`, `937921`, `2188569`, `1572591`). Strip authentication completely to probe admin panels, workflow dashboards, request-deletion routes, and exposed service ports (`2442229`, `1493007`, `154369`, `2247231`, `1548067`). Also check `302` login redirects to verify the response body does not still return protected HTML (`648222`), and test direct navigation to UI routes hidden from lower roles (`1174527`), DOM-attribute feature gates (`594080`), and UI-disabled form parameters modified in transit (`2144868`, `1758174`). Stop once every route and client-gated control has an unauthenticated and baseline low-role verdict.
+**Step 1 — Map roles, hidden UI routes, client-side JS endpoints, and unauthenticated panels.** Inventory every page, API route, GraphQL operation, WebSocket event, and client-side JavaScript handler using both a high-privilege and a lowest-privilege test account (`300454`, `937921`, `2188569`, `1572591`). Strip authentication to probe admin panels, workflow dashboards, request-deletion routes, and exposed service ports (`2442229`, `1493007`, `154369`, `2247231`, `1548067`). Inspect `302` login redirects to verify no protected HTML leaks in the body (`648222`), and test hidden UI routes (`1174527`), DOM feature gates (`594080`), and disabled form parameters (`2144868`, `1758174`). Expected outcome: a mapped inventory showing which routes and UI-gated controls accept unauthenticated or low-role requests. Stop once every route and client-gated control has an unauthenticated and baseline low-role verdict.
 
-**Step 2 — build a role-to-endpoint matrix across REST, GraphQL, WebSocket, and query-builder APIs.** Replay privileged read, create, update, secret-management, and delete requests captured from your admin account using your lowest-privilege account (`2188569`, `3103755`, `1572591`, `300454`). Specifically check:
-1. *Action and channel scope*: swap channel, thread, or resource identifiers on actions allowed in one context to see if the backend validates permission on the target container (`151459`, `3103849`, `1987011`), and test cross-program or cross-tenant references on bulk/duplicate actions (`2516250`).
-2. *Partial-object and schema confusion*: inspect GraphQL nodes where a nested restricted object returns `null` to see if sibling metadata fields still leak (`871749`), and test analytics/query builders for virtual table column confusion in `WHERE`/`HAVING` predicates (`1824342`).
-3. *Error-path and enumeration leaks*: check whether error responses on unauthorized resources leak signed config URLs or bypass tokens (`137502`), whether numeric user lookup endpoints leak PII and reset PINs (`1061736`), and whether product download validation restricts local file paths (`402473`).
-Stop when every endpoint, query, mutation, and WebSocket action enforces server-side role and scope checks.
+**Step 2 — Build a role-to-endpoint matrix across REST, GraphQL, WebSocket, and query-builder APIs.** Replay privileged read, create, update, secret-management, and delete requests captured from your admin account using your lowest-privilege account (`2188569`, `3103755`, `1572591`, `300454`). Specifically check:
+1. *Action and channel scope*: swap channel, thread, or resource identifiers on allowed actions to verify target-container checks (`151459`, `3103849`, `1987011`), and test cross-program references on bulk/duplicate actions (`2516250`).
+2. *Partial-object and schema confusion*: inspect GraphQL nodes where a nested restricted object returns `null` for leaking sibling fields (`871749`), and test query builders for virtual table column confusion in `WHERE`/`HAVING` predicates (`1824342`).
+3. *Error-path and enumeration leaks*: check whether error responses on unauthorized resources leak signed config URLs or bypass tokens (`137502`), whether numeric lookups leak PII and reset PINs (`1061736`), and whether product download validation restricts local paths (`402473`).
+Expected outcome: every endpoint, query, mutation, and WebSocket action either rejects the low-role caller cleanly or reveals a reproducible authorization gap. Stop when every endpoint, query, mutation, and WebSocket action enforces server-side role and scope checks.
 
-**Step 3 — test role hierarchy, invitations, token minting, and capability boundaries.** Walk through user registration, organization invitations, and role-management flows across two test accounts:
-1. *Self-elevation and hierarchy checks*: verify whether an admin can promote themselves to owner (`272570`), whether registration or invite acceptance honors tampered role parameters or skips email verification (`796379`, `2885269`, `2586433`), and whether capability checks rely on an incomplete blocklist instead of an allowlist (`403039`).
-2. *Delegated tokens and impersonation*: invite an external or restricted user at the lowest qualifying role and test whether minted project/bot access tokens inherit broader internal privileges (`1193062`), or whether impersonation and shared-storage features let lower-privileged group members mask admin-shared resources (`165229`, `493324`).
-Stop once role hierarchy, token scoping, and invitation validation hold across all tiers.
+**Step 3 — Test role hierarchy, invitations, token minting, and capability boundaries.** Walk through user registration, organization invitations, and role-management flows across two test accounts:
+1. *Self-elevation and hierarchy checks*: test whether an admin can self-promote to owner (`272570`), whether registration or invites honor tampered role parameters or skip email verification (`796379`, `2885269`, `2586433`), and whether capability checks rely on an incomplete blocklist instead of an allowlist (`403039`).
+2. *Delegated tokens and impersonation*: invite an external user at the lowest qualifying role and test whether minted project/bot tokens inherit broader internal privileges (`1193062`), or whether impersonation and shared-storage features let lower-privileged members mask admin-shared resources (`165229`, `493324`).
+Expected outcome: confirmed enforcement (or bypass) of role hierarchy, invite validation, and token-scope boundaries. Stop once role hierarchy, token scoping, and invitation validation hold across all tiers.
 
-**Step 4 — verify revocation, downgrade, and signed-URL/session lifecycle.** Capture valid requests, pinned dashboard views, and signed connector URLs while a test account holds elevated permissions (`1607756`, `853355`, `1114617`, `698708`). Then downgrade the account's role to guest/none or revoke channel posting rights and remove staff access. Replay the captured requests (`1607756`, `1114617`), check whether pinned security dashboards still stream new findings (`853355`), and test whether signed URLs allow refreshing HMAC/timestamp parameters after removal (`698708`). Stop when every permission downgrade immediately invalidates active sessions, views, and refreshable capabilities.
+**Step 4 — Verify revocation, downgrade, and signed-URL/session lifecycle.** Capture valid requests, pinned dashboard views, and signed connector URLs while a test account holds elevated permissions (`1607756`, `853355`, `1114617`, `698708`). Downgrade the account's role to guest/none or revoke channel posting rights and remove staff access. Replay the captured requests (`1607756`, `1114617`), check whether pinned security dashboards still stream new findings (`853355`), and test whether signed URLs allow refreshing HMAC/timestamp parameters after removal (`698708`). Expected outcome: immediate `401`/`403` rejection and view eviction after downgrade, or proof of stale capability persistence. Stop when every permission downgrade immediately invalidates active sessions, views, and refreshable capabilities.
 
-**Step 5 — audit cloud IAM, container capabilities, and shared deployment configurations.** Where cloud or CI/CD infrastructure is in scope, inspect IAM policies attached to cluster master nodes and serverless functions for wildcard or overly permissive actions (`1842829`, `2805173`, `2808412`, `2894222`), and inspect container definitions for excessive Linux or raw-network capabilities paired with host networking (`899103`, `2237545`, `1979372`). Stop when least-privilege IAM boundaries and container capability drops are confirmed.
+**Step 5 — Audit cloud IAM, container capabilities, and shared deployment configurations.** Inspect IAM policies attached to cluster master nodes and serverless functions for wildcard or overly permissive actions when cloud or CI/CD infrastructure is in scope (`1842829`, `2805173`, `2808412`, `2894222`). Inspect container definitions for excessive Linux or raw-network capabilities paired with host networking (`899103`, `2237545`, `1979372`). Expected outcome: a verified least-privilege boundary or documented over-privileged role/capability. Stop when least-privilege IAM boundaries and container capability drops are confirmed.
 
-**Step 6 — inspect local OS service ACLs, symlinks/junctions, search paths, and IPC (desktop/agent targets).** On an authorized test VM, audit local privilege boundaries in four passes:
+**Step 6 — Inspect local OS service ACLs, symlinks/junctions, search paths, and IPC (desktop/agent targets).** Audit local privilege boundaries on an authorized test VM in four passes:
 1. *Files, directories, and umask*: check permissions on installed application bundles, systemd units, updater logs, and daemon-created files for permissive ACLs or `umask 0` (`1218523`, `908162`, `1075449`, `1690093`).
 2. *Symlink, junction, and TOCTOU races*: trace root/SYSTEM file writes, log rotations, and quarantine restores/cleanups for race conditions or symlink checks that miss Windows directory junctions or folder renames (`578119`, `996576`, `1003007`, `980500`, `858598`, `983363`, `852091`).
 3. *Search paths, DLLs, and default config directories*: trace startup with Process Monitor for missing DLLs or default root-drive TLS/library config lookups (`622170`, `921675`, `1004740`, `683318`), inspect installer-added PATH directory ACLs and temp extraction folders (`1211160`, `518837`), and check for unquoted service paths or unqualified binary invocations (`1083532`, `784714`, `530292`).
 4. *Local IPC*: inspect macOS XPC helpers and daemon sockets for missing caller version constraints or peer authorization (`966494`, `750118`, `496285`).
-Stop when every privileged local operation enforces safe paths, strict ACLs, atomic link-safe file handling, and caller identity/version verification.
+Expected outcome: confirmed strict ACLs, safe search paths, atomic link-safe file operations, and caller verification—or reproducible local privilege-boundary gaps. Stop when every privileged local operation enforces safe paths, strict ACLs, atomic link-safe file handling, and caller identity/version verification.
 
 ## 6. How to prove it
 
@@ -73,32 +94,34 @@ Never access real customer data, enumerate production users, or modify third-par
 
 ## 8. What the read reports teach, in one line each
 
-- 578119 — granting a non-root service user ownership of a log directory rotated by root enables symlink-race arbitrary file placement.
-- 1193062 — project access tokens minted by external maintainers can bind to internal-privileged bot identities and bypass external boundaries.
-- 154369 — coordination services exposed on default TCP ports without authentication allow unauthenticated inspection and session disruption.
-- 622170 — bundled cryptographic libraries defaulting to root-drive config paths on Windows let unprivileged users plant config and DLLs.
-- 1211160 — installers adding custom root-level directories with inherited user write ACLs to system PATH create immediate hijacking paths.
-- 2516250 — bulk actions linking across resources must authorize the target reference across program boundaries, not just the source record.
-- 1493007 — administrative deletion endpoints accepting sequential IDs without auth checks allow unauthenticated queue destruction.
-- 871749 — GraphQL resolvers that null out restricted nested objects can still leak sensitive metadata on sibling node fields.
-- 1824342 — mapping restricted and permitted virtual tables to one unaliased SQL table lets query predicates infer restricted columns.
-- 137502 — authorization-denial error handlers must never include privileged signed URLs or bypass tokens in error messages.
-- 3103755 — workspace secret listing and creation endpoints often miss the admin role checks enforced in the web UI.
-- 1174527 — hiding an owner settings link from a secondary admin's UI menu fails when the direct route lacks server-side role checks.
-- 853355 — personal dashboards showing pinned projects must re-validate current project membership after a user is downgraded.
-- 2442229 — unauthenticated user-management pages allowing role selection lead straight to unauthorized admin account creation.
-- 921675 — Windows services and GUI binaries loading missing DLLs from uncontrolled PATH directories yield SYSTEM execution.
-- 1114617 — capturing a valid posting request before permission revocation tests whether endpoints re-verify current channel rights.
-- 648222 — issuing a login redirect without halting execution leaks protected admin panel HTML in the intercepted response body.
-- 1690093 — daemon modes running with an insecure `umask 0` create world-writable logs and workflows that enable local privilege escalation.
-- 300454 — inspecting client-side JavaScript uncovers administrative handler endpoints and action parameters missing role enforcement.
-- 165229 — allowing non-privileged group members to reuse an admin's shared external storage folder name masks legitimate files.
-- 272570 — missing role-hierarchy validation lets an organization admin self-promote to owner and remove the original owner.
-- 151459 — substituting a restricted channel ID into a valid request from an allowed channel exposes missing per-target permission checks.
-- 1061736 — enumerable user-detail endpoints leaking email addresses and reset PINs chain directly into mass account takeover.
-- 2144868 — UI-disabled fields submitted alongside editable notes can still alter restricted parameters if the backend accepts all keys.
-- 1607756 — replaying a captured admin API request after downgrading the account to none reveals stale capability enforcement.
-- 594080 — paid features gated solely by removable DOM attributes can be activated directly through browser developer tools.
+| Report ID | Severity | Variant | One-line lesson |
+|---|---|---|---|
+| 1061736 | critical | enumerable PII and reset PIN endpoint | Enumerable user-detail endpoints leaking email addresses and reset PINs chain directly into mass account takeover. |
+| 1607756 | high | downgraded role stale session access | Replaying a captured admin API request after downgrading the account to none reveals stale capability enforcement. |
+| 648222 | high | execution after redirect bypass | Issuing a login redirect without halting execution leaks protected admin panel HTML in the intercepted response body. |
+| 2516250 | high | missing cross-program authorization on duplicate action | Bulk actions linking across resources must authorize the target reference across program boundaries, not just the source record. |
+| 3103755 | high | missing role check on secrets | Workspace secret listing and creation endpoints often miss the admin role checks enforced in the web UI. |
+| 1493007 | high | unauthenticated IDOR on request deletion endpoint | Administrative deletion endpoints accepting sequential IDs without auth checks allow unauthenticated queue destruction. |
+| 2442229 | high | unauthenticated admin management endpoint | Unauthenticated user-management pages allowing role selection lead straight to unauthorized admin account creation. |
+| 921675 | high | uncontrolled search path DLL hijacking | Windows services and GUI binaries loading missing DLLs from uncontrolled PATH directories yield SYSTEM execution. |
+| 871749 | medium | GraphQL field exposing undisclosed object metadata | GraphQL resolvers that null out restricted nested objects can still leak sensitive metadata on sibling node fields. |
+| 1690093 | medium | insecure daemon umask file permissions | Daemon modes running with an insecure `umask 0` create world-writable logs and workflows that enable local privilege escalation. |
+| 272570 | medium | organization admin self-promotion to owner | Missing role-hierarchy validation lets an organization admin self-promote to owner and remove the original owner. |
+| 1211160 | medium | permissive installation directory ACL hijacking | Installers adding custom root-level directories with inherited user write ACLs to system PATH create immediate hijacking paths. |
+| 1193062 | medium | project token role boundary bypass | Project access tokens minted by external maintainers can bind to internal-privileged bot identities and bypass external boundaries. |
+| 1824342 | medium | query builder schema column confusion bypass | Mapping restricted and permitted virtual tables to one unaliased SQL table lets query predicates infer restricted columns. |
+| 165229 | medium | shared folder name collision masking | Allowing non-privileged group members to reuse an admin's shared external storage folder name masks legitimate files. |
+| 853355 | medium | stale dashboard access after downgrade | Personal dashboards showing pinned projects must re-validate current project membership after a user is downgraded. |
+| 622170 | medium | unprivileged writable TLS configuration path | Bundled cryptographic libraries defaulting to root-drive config paths on Windows let unprivileged users plant config and DLLs. |
+| 2144868 | low | disabled UI parameter request tampering | UI-disabled fields submitted alongside editable notes can still alter restricted parameters if the backend accepts all keys. |
+| 1174527 | low | hidden UI route role bypass | Hiding an owner settings link from a secondary admin's UI menu fails when the direct route lacks server-side role checks. |
+| 1114617 | low | missing server-side channel permission check | Capturing a valid posting request before permission revocation tests whether endpoints re-verify current channel rights. |
+| 578119 | low | privileged log rotation symlink race | Granting a non-root service user ownership of a log directory rotated by root enables symlink-race arbitrary file placement. |
+| 151459 | n/a | channel ID manipulation permission bypass | Substituting a restricted channel ID into a valid request from an allowed channel exposes missing per-target permission checks. |
+| 594080 | n/a | client-side DOM attribute gate bypass | Paid features gated solely by removable DOM attributes can be activated directly through browser developer tools. |
+| 137502 | n/a | error response leaking private access token | Authorization-denial error handlers must never include privileged signed URLs or bypass tokens in error messages. |
+| 154369 | n/a | unauthenticated exposed coordination service port | Coordination services exposed on default TCP ports without authentication allow unauthenticated inspection and session disruption. |
+| 300454 | n/a | unprotected administrative handler endpoint access | Inspecting client-side JavaScript uncovers administrative handler endpoints and action parameters missing role enforcement. |
 
 Full originals: https://hackerone.com/reports/<id> for each ID above.
 

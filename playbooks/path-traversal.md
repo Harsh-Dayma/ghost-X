@@ -1,14 +1,25 @@
 # Path traversal (path-traversal) — testing playbook
 
-> Built for authorized testing only, from publicly disclosed HackerOne reports. Every claim traces to a report ID; open it for the full original write-up. Sources: classified/path-traversal/ (272 reports; 272 largest read, 199 on-topic).
+> Built for authorized testing only, from publicly disclosed HackerOne reports. Every claim traces to a report ID; open it for the full original write-up. Sources: `classified/path-traversal/` (272 reports; 272 read, 199 on-topic, 73.2%).
+>
+> **Corpus stats:** 272 reports in folder | 272 read | 199 on-topic (73.2%) | **Top 5 variants:** `static file server path traversal` (8), `URL path traversal directory listing` (5), `Static file server path traversal` (4), `query parameter arbitrary file read` (4), `HTTP static file server traversal` (4) | **Top 5 surfaces:** Static file servers & directory listing (53), Query parameters & file downloads (43), VPN gateways & web customization (31), Runtime permission models & parsers/SDKs (22), Archive extraction & uploads/imports (18).
 
 ## 1. What this test is trying to learn
 
-Whether any user- or server-supplied path, filename, archive entry, symlink target, HTTP cookie, or client URI — processed by a static file server, web application endpoint, VPN gateway, upload/import pipeline, runtime permission boundary, or desktop/mobile client — escapes its intended base directory or policy boundary before reaching a filesystem read, directory listing, write, deletion, or dynamic load operation. The end state you are ruling in or out: untrusted path segments or uncanonicalized references crossing directory containment boundaries to disclose sensitive configuration and credential files (`695005`, `2233418`, `827052`), enumerate restricted directories (`570035`, `695429`), overwrite or delete files (`205481`, `1555027`), cause denial of service (`163421`), or chain into code execution (`695005`, `678496`, `637840`, `2032778`).
+Whether any user- or server-supplied path, filename, archive entry, symlink target, HTTP cookie, or client URI escapes its intended base directory or policy boundary before reaching a filesystem read, directory listing, write, deletion, or dynamic load operation. This applies across static file servers, web application endpoints, VPN gateways, upload/import pipelines, runtime permission boundaries, and desktop/mobile clients.
+
+The end state you are ruling in or out: untrusted path segments or uncanonicalized references crossing directory containment boundaries to disclose sensitive configuration and credential files (`695005`, `2233418`, `827052`), enumerate restricted directories (`570035`, `695429`), overwrite or delete files (`205481`, `1555027`), cause denial of service (`163421`), or chain into code execution (`695005`, `678496`, `637840`, `2032778`).
 
 ## 2. When to run it
 
-Worth concentrated effort whenever the target resolves file paths, serves static assets, extracts archives, or enforces directory-scoped permissions, especially when scope includes: static web servers, CLI file servers, or directory-listing handlers (`355501`, `581939`, `570035`, `312907`); file download, translation, customization, plugin asset, or query-parameterized file-read endpoints (`1888808`, `1641148`, `1542734`, `1419213`, `2233418`); exposed SSL VPN gateways, network appliances, or pre-auth diagnostic/web-services interfaces (`695005`, `695780`, `1555021`, `2778380`); archive upload, bulk import, firmware/config restore, or Markdown/CSV/package-metadata ingestion pipelines (`205481`, `1439593`, `316713`, `827052`, `822262`); runtime filesystem permission models, markup parsers, or ML/library path helpers (`1952978`, `2225660`, `179034`, `2032778`); and mobile intent/deeplink handlers or desktop/database clients (`1650270`, `590319`, `637840`). Skip deep path traversal testing only on purely stateless APIs with zero filesystem interaction, static asset serving, archive parsing, or local storage handlers.
+Worth concentrated effort whenever the target resolves file paths, serves static assets, extracts archives, or enforces directory-scoped permissions. Focus on scope that includes:
+- Static web servers, CLI file servers, or directory-listing handlers (`355501`, `581939`, `570035`, `312907`).
+- File download, translation, customization, plugin asset, or query-parameterized file-read endpoints (`1888808`, `1641148`, `1542734`, `1419213`, `2233418`).
+- Exposed SSL VPN gateways, network appliances, or pre-auth diagnostic/web-services interfaces (`695005`, `695780`, `1555021`, `2778380`).
+- Archive upload, bulk import, firmware/config restore, or Markdown/CSV/package-metadata ingestion pipelines (`205481`, `1439593`, `316713`, `827052`, `822262`).
+- Runtime filesystem permission models, markup parsers, or ML/library path helpers (`1952978`, `2225660`, `179034`, `2032778`), as well as mobile intent/deeplink handlers or desktop/database clients (`1650270`, `590319`, `637840`).
+
+Skip deep path traversal testing only on purely stateless APIs with zero filesystem interaction, static asset serving, archive parsing, or local storage handlers. For adjacent boundary checks, cross-reference [access-control.md](access-control.md) (authorization bypasses on file or admin endpoints), [idor.md](idor.md) (direct object/file ID references without path escaping), [info-disclosure.md](info-disclosure.md) (unintended config or source exposure), and [rce.md](rce.md) (traversal-to-code-execution chains).
 
 ## 3. What you need already
 
@@ -29,40 +40,48 @@ Note: In `path-traversal_summary.md`, nine raw variant labels reach `>= 3` on-to
 | 7 | Path sanitization, normalization, encoding, & separator bypasses (12 reports) | String-stripping sanitization loops, single/double URL decoding order, homogeneous slash filters, Windows backslashes and drive-relative/drive-prefix syntax, trailing null bytes, and validate-before-normalize ordering | 310690, 147570, 850775, 1353603, 240886, 319951, 232371, 315760, 1394916, 411405, 1765631, 2307225 |
 | 8 | HTTP cookies & download filename headers (4 reports) | Session-token and path cookies processed by web-services file handlers, plus download filename headers constructed from untrusted input | 1555027, 1455266, 1555025, 772509 |
 
+### How hunters actually found these
+
+- **Bypassing browser normalization with raw HTTP clients:** Hunters saw browsers collapse dot segments before sending requests, so they switched to raw HTTP CLI tools or proxy repeaters with encoded sequences to expose static-server and directory-listing traversals (`333306`, `310106`, `306607`).
+- **Tracing URLs and filenames to file sinks in source code:** In open-source servers and import pipelines, researchers traced inputs into path-joining helpers, catching integer-length type bugs in stripping loops (`310690`), missing root containment checks (`312907`, `311218`, `310671`, `309120`), and missing symlink cleanup (`1439593`).
+- **Auditing patches for prior traversal fixes:** Researchers inspected prior permission-model and path-filter patches to spot remaining gaps, such as dynamic `path` method lookups (`2225660`), mutable internals during buffer/path conversion (`2434811`), or substring-only URI checks (`1650270`).
+- **Probing `403` blocks, error traces, and alternative delimiters:** When direct traversal returned `403` or a stacktrace, hunters prepended the expected directory prefix (`1626210`), tested alternative delimiters (`217344`), or read JSON-RPC error messages that leaked extraction paths (`316713`).
+- **Fingerprinting exposed appliances and web-services endpoints:** On external hosts, researchers matched exposed SSL VPN portals, web-customization routes, and upload interfaces against known read-only or pre-auth traversal advisories (`940384`, `1455257`, `962908`, `959679`, `960082`, `1356845`).
+
 ## 5. Procedure
 
-**Step 1 — map filesystem-backed routes, static servers, appliances, and passive clues.** Inventory every endpoint that serves files, lists directories, downloads exports or templates, imports archives, or exposes plugin and customization routes (`1888808`, `1419213`, `2233418`, `205481`). Check TLS certificates and server or package banners to confirm target ownership and fingerprint known unpatched VPN gateways, static servers, and CMS components (`1555027`, `1555021`, `695780`, `163421`). Where source code is in scope, trace URL pathnames, query parameters, and configuration options from request entry points into path-joining and file-streaming calls (`312907`, `311218`, `310671`, `312918`, `677955`). Stop once every file-handling sink and package or appliance version in scope is cataloged.
+**Step 1 — map filesystem-backed routes, static servers, appliances, and passive clues.** Inventory every endpoint that serves files, lists directories, downloads exports or templates, imports archives, or exposes plugin and customization routes (`1888808`, `1419213`, `2233418`, `205481`). Check TLS certificates and server banners to confirm target ownership and fingerprint known unpatched VPN gateways, static servers, and CMS components (`1555027`, `1555021`, `695780`, `163421`). Where source code is in scope, trace URL pathnames, query parameters, and configuration options into path-joining and file-streaming calls (`312907`, `311218`, `310671`, `312918`, `677955`). Expect a complete map of file-handling sinks and component versions. Stop once every file-handling sink and package or appliance version in scope is cataloged.
 
-**Step 2 — test URL paths and static file or directory-listing servers with raw HTTP requests.** Do not rely on a browser, which collapses dot segments before transmitting requests (`581939`, `333306`). Send raw HTTP GET requests with path normalization disabled in your CLI client or proxy repeater (`310106`, `579523`, `695429`, `695427`) against static routes, directory-listing handlers (`570035`, `570133`, `569966`, `569891`), route prefixes (`310943`), and SPA, CLI, or markdown servers (`309120`, `507310`, `509697`). Probe both extensionless system files and files carrying served extensions (`355501`), and check whether symbolic links inside served folders resolve outside the configured web root (`593911`, `530289`, `695416`, `692262`). Stop when static and directory-listing handlers enforce canonical root containment after symlink resolution.
+**Step 2 — test URL paths and static file or directory-listing servers with raw HTTP requests.** Send raw HTTP GET requests with path normalization disabled in your CLI client or proxy repeater (`310106`, `579523`, `695429`, `695427`); do not rely on a browser, which collapses dot segments before sending (`581939`, `333306`). Test static routes, directory-listing handlers (`570035`, `570133`, `569966`, `569891`), route prefixes (`310943`), and SPA, CLI, or markdown servers (`309120`, `507310`, `509697`). Probe both extensionless system files and files carrying served extensions (`355501`), and verify whether symlinks inside served folders resolve outside the web root (`593911`, `530289`, `695416`, `692262`). Expect `403`/`404` or canonical in-root content rather than out-of-root file reads or directory listings. Stop when static and directory-listing handlers enforce canonical root containment after symlink resolution.
 
 **Step 3 — probe query, POST/JSON, cookie, and header parameters on download, customization, and diagnostic endpoints.** Test `filename`, file, `plugin`, and multi-parameter resource lookups (`1888808`, `1641148`, `1542734`, `2233418`, `163421`) systematically:
 1. Supply relative parent-directory traversal segments (`1888808`, `2233418`).
 2. Supply direct absolute filesystem paths (`1641148`, `1542734`).
-3. When direct traversal returns `403`, prepend the expected directory prefix before the traversal segments to test prefix-only validation (`1626210`).
+3. Prepend the expected directory prefix before traversal segments when direct traversal returns `403` to test prefix-only validation (`1626210`).
 4. Test alternative path delimiters or editor delimiters where standard separators trigger validation errors or stacktraces (`2778380`, `217344`).
 5. Probe JSON body fields interpolated into server paths, such as model `version` or `timestamp` properties (`2032778`).
-Inspect HTTP cookies and download filename headers handled as file paths — including session-token cookies passed to web-services endpoints (`1555027`, `1455266`, `1555025`) and download headers (`772509`) — testing strictly against benign, non-destructive asset paths. Stop once every parameter, JSON field, cookie, and header rejects out-of-root paths.
+Inspect HTTP cookies and download filename headers handled as file paths—including session-token cookies passed to web-services endpoints (`1555027`, `1455266`, `1555025`) and download headers (`772509`)—using strictly benign, non-destructive asset paths. Expect validation errors or in-root confinement for all inputs. Stop once every parameter, JSON field, cookie, and header rejects out-of-root paths.
 
-**Step 4 — test VPN gateways, network appliances, and pre-authentication web-services endpoints.** For exposed VPN portals, web-services interfaces, and network appliances, check whether unnormalized URL paths or customization and translation query parameters bypass authentication or reach internal session scripts and active session listings (`695005`, `678496`, `695429`, `695427`, `695780`, `1415825`, `1555021`, `2233418`). Verify whether non-destructive web-services endpoints respond with HTTP `200` on unauthenticated probes (`1555027`), and trace whether disclosed internal scripts or credential files expose authenticated appliance access (`695005`, `678496`, `2233418`). Stop when appliance and web-services endpoints enforce pre-routing canonicalization and authentication.
+**Step 4 — test VPN gateways, network appliances, and pre-authentication web-services endpoints.** Probe exposed VPN portals, web-services interfaces, and network appliances to check whether unnormalized URL paths or customization/translation query parameters bypass authentication or reach internal session scripts (`695005`, `678496`, `695429`, `695427`, `695780`, `1415825`, `1555021`, `2233418`). Verify whether non-destructive web-services endpoints return HTTP `200` on unauthenticated probes (`1555027`), and trace whether disclosed internal scripts or credential files expose authenticated appliance access (`695005`, `678496`, `2233418`). Expect pre-routing canonicalization to block unauthenticated path escapes. Stop when appliance and web-services endpoints enforce pre-routing canonicalization and authentication.
 
-**Step 5 — probe path sanitization, normalization, encoding, and separator bypasses (including prior patches).** Whenever direct traversal is rejected or a prior fix is present (`329837`, `147570`), test validation order against decoding and normalization:
-1. *Single and double URL encoding*: send encoded and double-encoded separators where filtering occurs before decoding (`333306`, `497771`, `820224`, `307666`, `232371`).
-2. *Mixed and OS-specific separators*: test backslashes and mixed forward-slash/backslash combinations against homogeneous substring checks (`147570`, `850775`, `319951`, `260420`, `1353603`).
-3. *Drive-relative syntax, null bytes, and validate-before-normalize*: test drive-prefix or drive-relative resolution (`315760`, `2307225`), trailing null bytes (`240886`), and paths normalized after security checks (`1765631`, `1394916`, `411405`).
-4. *Broken sanitization loops*: in source audits, confirm string-stripping logic has no type bugs or single-pass stripping flaws that leave traversal intact (`310690`).
-Stop once post-decode, post-normalization canonical containment is verified.
+**Step 5 — probe path sanitization, normalization, encoding, and separator bypasses (including prior patches).** Test validation order against decoding and normalization whenever direct traversal is rejected or a prior fix is present (`329837`, `147570`):
+1. Send single- and double-encoded separators where filtering occurs before decoding (`333306`, `497771`, `820224`, `307666`, `232371`).
+2. Test backslashes and mixed forward-slash/backslash combinations against homogeneous substring checks (`147570`, `850775`, `319951`, `260420`, `1353603`).
+3. Test drive-prefix or drive-relative resolution (`315760`, `2307225`), trailing null bytes (`240886`), and paths normalized after security checks (`1765631`, `1394916`, `411405`).
+4. Confirm in source audits that string-stripping logic has no type bugs or single-pass stripping flaws that leave traversal intact (`310690`).
+Expect normalized, decoded paths to remain confined to the base directory. Stop once post-decode, post-normalization canonical containment is verified.
 
 **Step 6 — audit archive extraction, symlink handling, file uploads, and import/restore workflows.** Test every zip or tar upload, bulk importer, firmware or configuration restore, package-metadata parser, and Markdown or CSV asset rewriter (`205481`, `1439593`, `316713`, `827052`, `822262`, `330051`, `329770`):
 1. Craft test archives containing entry names with parent-directory traversal segments to check whether extraction writes outside the target unpack folder (`205481`, `316713`, `859469`, `362118`).
 2. Package a symlink inside an archive pointing to a benign local file to verify whether the extractor removes symlinks or validates targets before processing or re-uploading (`1439593`, `213558`).
 3. Test filename inputs in avatar or emoji uploads, temporary file basenames, XML package metadata, and cross-project Markdown upload references (`254200`, `2168002`, `302298`, `1131465`, `822262`, `827052`).
-Stop when archive extractors and importers strip symlinks and enforce canonical containment inside the destination directory.
+Expect extractors and importers to reject or strip traversed entries and symlinks. Stop when archive extractors and importers strip symlinks and enforce canonical containment inside the destination directory.
 
-**Step 7 — inspect runtime permission models, third-party parsers/SDKs, and mobile/desktop/CLI clients.** Where runtimes, libraries, or native clients are in scope:
-1. *Runtime permission models & buffer inputs*: test whether filesystem permission flags match raw path prefixes before normalization (`1952978`), accept buffer or typed-array paths that bypass string checks (`2434811`, `2256167`, `2104564`, `2038134`, `2218653`, `2199818`), or dynamically resolve overridable `path` module methods (`2225660`).
-2. *Parsers & SDKs*: check markup and XML parsers for enabled file-inclusion directives (`179034`, `342608`), SFTP tilde path handling (`1892351`), and SDK or converter path helpers (`1575014`, `341992`).
-3. *Mobile, desktop, and CLI clients*: audit Android exported activities and deeplinks for substring-only URI checks (`1650270`, `2553411`), desktop sync or database clients for server-supplied traversed paths or plugin names (`590319`, `637840`, `727727`), and CLI file arguments (`1635321`, `1664244`).
-Stop once runtime boundaries, parser directives, and client path handlers enforce canonical containment.
+**Step 7 — inspect runtime permission models, third-party parsers/SDKs, and mobile/desktop/CLI clients.** Audit runtime permission models, third-party parsers/SDKs, and native clients where in scope:
+1. Test whether runtime filesystem permission flags match raw path prefixes before normalization (`1952978`), accept buffer or typed-array paths that bypass string checks (`2434811`, `2256167`, `2104564`, `2038134`, `2218653`, `2199818`), or dynamically resolve overridable `path` module methods (`2225660`).
+2. Check markup and XML parsers for enabled file-inclusion directives (`179034`, `342608`), SFTP tilde path handling (`1892351`), and SDK or converter path helpers (`1575014`, `341992`).
+3. Audit Android exported activities and deeplinks for substring-only URI checks (`1650270`, `2553411`), desktop sync or database clients for server-supplied traversed paths or plugin names (`590319`, `637840`, `727727`), and CLI file arguments (`1635321`, `1664244`).
+Expect permission checks, parsers, and client handlers to resolve canonical paths before enforcing boundaries. Stop once runtime boundaries, parser directives, and client path handlers enforce canonical containment.
 
 ## 6. How to prove it
 
@@ -80,32 +99,34 @@ Collect the minimal, non-destructive proof confirming directory boundary escape 
 
 ## 8. What the read reports teach, in one line each
 
-- `1650270` — auditing an Android external-file receiving activity shows substring-based URI prefix checks fail against traversed cache URIs and content-provider paths.
-- `316713` — testing ad-import zip archives and CSV image fields while inspecting JSON-RPC error paths exposes arbitrary writes outside unpack directories.
-- `1439593` — tracing bulk import attachment extraction uncovers missing symlink cleanup after tar unpacking, turning archive imports into arbitrary file reads.
-- `310690` — inspecting static server source code catches a type bug checking length on an integer index, silently disabling traversal stripping.
-- `1888808` — probing the pre-authentication login-screen download `filename` parameter reveals unvalidated directory traversal to local system files.
-- `312907` — tracing static handler file streaming shows URL paths joined and normalized against the root without checking final directory containment.
-- `333306` — switching from a browser to raw HTTP requests with double-encoded separators bypasses static route filtering where browser normalization failed.
-- `311218` — auditing static server request handlers finds raw URLs joined to the working directory and streamed without traversal sanitization or containment.
-- `2225660` — reviewing a prior permission-model patch reveals dynamic lookup of path resolution methods that application code can override to bypass checks.
-- `827052` — reviewing issue-moving rewriter code exposes regex-matched Markdown upload references copied across projects without path canonicalization.
-- `2032778` — auditing internal ML inference endpoints finds JSON `version` and `timestamp` parameters interpolated directly into model-loading filesystem paths.
-- `205481` — testing archive extraction helpers through plugin upload on a local instance writes extracted files outside the intended destination folder.
-- `1555027` — verifying web-services reachability and passing a relative path in a session-token cookie proves unauthenticated file read and deletion handling.
-- `2233418` — sending traversed values across customization query parameters reads internal webroot session scripts enabling VPN user impersonation.
-- `581939` — running a static server package locally and sending raw HTTP requests that bypass client normalization exposes arbitrary file disclosure.
-- `695005` — probing an exposed SSL VPN path with unnormalized HTTP requests leaks cleartext credentials that chain into authenticated command injection.
-- `2778380` — testing an unauthenticated diagnostic command endpoint with an alternative path delimiter bypasses standard separator assumptions to read files.
-- `179034` — auditing CMS call sites for a third-party RST parser reveals enabled-by-default include directives embedding arbitrary local files into HTML.
-- `1641148` — intercepting download traffic and supplying an absolute local path in the query parameter confirms missing base-directory validation.
-- `678496` — sending unnormalized HTTP requests to a public SSL VPN endpoint extracts system credentials chained into post-auth root command execution.
-- `695429` — sending raw HTTP requests with path normalization disabled traverses VPN web directories to disclose active session listings.
-- `695427` — probing an unpatched VPN web interface with raw-path requests bypasses directory restrictions to enumerate active user sessions.
-- `163421` — sending concurrent authenticated POST requests targeting a blocking device file via an outdated CMS AJAX `plugin` parameter exhausts server workers.
-- `637840` — auditing database client plugin loading exposes server-supplied traversed plugin paths passed directly to dynamic shared-library loading.
-- `147570` — reviewing prior path-filter patches uncovers mixed forward-slash and backslash traversal combinations that evade homogeneous substring checks.
-- `1952978` — testing a runtime filesystem write-permission flag with a permitted prefix followed by parent traversal defeats pre-normalization prefix checks.
+| Report ID | Severity | Variant | One-line lesson |
+|---|---|---|---|
+| `1555027` | critical | HTTP cookie path traversal deletion | Verify web-services reachability and pass a relative path in a session-token cookie to prove unauthenticated file read and deletion handling. |
+| `827052` | critical | Markdown upload path traversal | Review issue-moving rewriter code for regex-matched Markdown upload references copied across projects without path canonicalization. |
+| `695005` | critical | SSL VPN pre-auth path traversal | Probe exposed SSL VPN paths with unnormalized HTTP requests to catch cleartext credential leaks that chain into command injection. |
+| `678496` | critical | SSL VPN pre-auth path traversal | Send unnormalized HTTP requests to public SSL VPN endpoints to detect credential extraction chained into post-auth root command execution. |
+| `1439593` | critical | tar archive symlink extraction traversal | Trace bulk import attachment extraction for missing symlink cleanup after tar unpacking, which turns archive imports into arbitrary file reads. |
+| `581939` | high | HTTP static file server traversal | Run static server packages locally and send raw HTTP requests that bypass client normalization to expose arbitrary file disclosure. |
+| `2233418` | high | URL query parameter path traversal | Send traversed values across customization query parameters to read internal webroot session scripts enabling VPN user impersonation. |
+| `1888808` | high | download endpoint filename parameter traversal | Probe pre-authentication login-screen download `filename` parameters for unvalidated directory traversal to local system files. |
+| `1641148` | high | file download query parameter traversal | Intercept download traffic and supply an absolute local path in the query parameter to catch missing base-directory validation. |
+| `179034` | high | markup parser include directive traversal | Audit CMS call sites for third-party RST parsers with enabled-by-default include directives that embed local files into HTML. |
+| `2225660` | high | module method override traversal bypass | Review permission-model patches for dynamic lookups of path resolution methods that application code can override to bypass checks. |
+| `1952978` | high | permission policy path normalization bypass | Test runtime filesystem write-permission flags with a permitted prefix followed by parent traversal to defeat pre-normalization prefix checks. |
+| `2778380` | high | unauthenticated diagnostic endpoint path traversal | Test unauthenticated diagnostic command endpoints with alternative path delimiters to bypass standard separator assumptions and read files. |
+| `312907` | high | unconfined path join static handler | Trace static handler file streaming where URL paths are joined and normalized against the root without checking final directory containment. |
+| `311218` | high | unconfined path join static handler | Audit static server request handlers where raw URLs are joined to the working directory and streamed without traversal sanitization. |
+| `2032778` | medium | ML API model path interpolation | Audit internal ML inference endpoints for JSON `version` and `timestamp` parameters interpolated directly into model-loading paths. |
+| `695429` | medium | VPN web endpoint path traversal | Send raw HTTP requests with path normalization disabled to traverse VPN web directories and disclose active session listings. |
+| `695427` | medium | VPN web endpoint path traversal | Probe unpatched VPN web interfaces with raw-path requests to bypass directory restrictions and enumerate active user sessions. |
+| `316713` | medium | archive extraction and CSV path traversal | Test ad-import zip archives and CSV image fields while inspecting JSON-RPC error paths to expose arbitrary writes outside unpack directories. |
+| `205481` | medium | archive extraction path traversal | Test archive extraction helpers through plugin upload on a local instance to catch writes outside the intended destination folder. |
+| `310690` | medium | broken traversal sequence sanitization | Inspect static server source code for type bugs checking length on an integer index, which silently disables traversal stripping. |
+| `637840` | medium | database client plugin path traversal | Audit database client plugin loading for server-supplied traversed plugin paths passed directly to dynamic shared-library loading. |
+| `333306` | medium | double-encoded static path traversal | Switch from a browser to raw HTTP requests with double-encoded separators to bypass static route filtering where browser normalization fails. |
+| `1650270` | low | intent URI path validation bypass | Audit Android external-file receiving activities where substring-based URI prefix checks fail against traversed cache and content-provider paths. |
+| `163421` | n/a | authenticated AJAX plugin parameter traversal | Send concurrent authenticated POST requests targeting a blocking device file via an outdated CMS AJAX `plugin` parameter to test worker exhaustion. |
+| `147570` | n/a | mixed slash filter path bypass | Review prior path-filter patches for mixed forward-slash and backslash traversal combinations that evade homogeneous substring checks. |
 
 Full originals: https://hackerone.com/reports/<id> for each ID above.
 
